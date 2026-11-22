@@ -5,6 +5,7 @@ description = "Laboratório de estudo de Python, pandas e matemática com dados 
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "duckdb>=2.0.1",
     "httpx>=0.28.1",
     "ipykernel>=7.4.0",
     "jupyterlab>=4.6.6",
