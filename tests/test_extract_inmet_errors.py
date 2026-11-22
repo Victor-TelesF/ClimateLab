@@ -1,4 +1,10 @@
-"""Contrato de estrutura do CSV e tratamento de falhas durante o lote."""
+"""Estrutura inválida usa InvalidInmetCsvStructureError no contrato atual.
+
+Não exigir ValueError nem a API removida inmet_metadata. A declaração isolada
+de InvalidInmetSchemaError não define uma nova política de erros para o lote.
+Os casos de aceitação em test_extract_inmet são essenciais: uma rejeição
+genérica de todos os CSVs pode mascarar as validações específicas abaixo.
+"""
 
 import logging
 import re
@@ -6,7 +12,11 @@ from unittest.mock import patch
 
 import pytest
 
-from climatelab.exceptions.inmet_exception import InmetYearMismatchError
+from climatelab.exceptions.inmet_exception import (
+    EmptyInmetFileError,
+    InvalidInmetCsvStructureError,
+    InmetYearMismatchError,
+)
 
 
 @pytest.fixture
@@ -21,41 +31,44 @@ def assert_file_failure(log, path, reason):
         message = record.getMessage()
         if record.exc_info:
             message = f"{message} {record.exc_info[1]}"
-        if path.name in message:
+        if path.name in message and record.levelno >= logging.WARNING:
             messages.append(message.replace(path.name, ""))
 
+    assert len(messages) == 1, log.text
     assert any(re.search(reason, message, re.IGNORECASE) for message in messages), (
         f"Esperado diagnóstico com {path.name!r} e motivo compatível com {reason!r}. "
         f"Registros capturados: {log.text!r}"
     )
 
 
-@pytest.mark.parametrize("method", ["inmet_metadata", "inmet_dataframe"])
-def test_rejects_empty_file(extractor, write_inmet, method):
+def test_rejects_empty_file(extractor, write_inmet):
     path = write_inmet()
     path.write_bytes(b"")
-    with pytest.raises(ValueError):
-        getattr(extractor, method)(path)
+    with pytest.raises(EmptyInmetFileError, match=re.escape(path.name)):
+        extractor.inmet_dataframe(path)
 
 
-@pytest.mark.parametrize(
-    ("method", "observation_block"),
-    [
-        pytest.param("inmet_metadata", {}, id="inmet_metadata"),
-        pytest.param("inmet_dataframe", {}, id="inmet_dataframe"),
-        pytest.param("inmet_metadata", {"header": [], "rows": []}, id="metadata_only"),
-    ],
-)
-def test_rejects_truncated_metadata(extractor, write_inmet, metadata_rows, method, observation_block):
-    # Sem observações, a leitura também deve rejeitar a ausência do oitavo par.
-    path = write_inmet(metadata=metadata_rows[:-1], **observation_block)
-    with pytest.raises(ValueError):
-        getattr(extractor, method)(path)
+def test_rejects_truncated_metadata(extractor, write_inmet, metadata_rows):
+    path = write_inmet(metadata=metadata_rows[:-1])
+    with pytest.raises(InvalidInmetCsvStructureError):
+        extractor.inmet_dataframe(path)
+
+
+@pytest.mark.parametrize("metadata_count", [0, 7, 8])
+def test_metadata_without_table_is_empty(extractor, write_inmet, metadata_rows, metadata_count):
+    path = write_inmet(metadata=metadata_rows[:metadata_count], header=[], rows=[])
+    with pytest.raises(EmptyInmetFileError):
+        extractor.inmet_dataframe(path)
+
+
+def test_header_without_measurements_is_empty(extractor, write_inmet):
+    with pytest.raises(EmptyInmetFileError):
+        extractor.inmet_dataframe(write_inmet(rows=[]))
 
 
 def test_rejects_extra_metadata_line(extractor, write_inmet, metadata_rows):
     path = write_inmet(metadata=[*metadata_rows, ["UNEXPECTED:", "extra"]])
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInmetCsvStructureError):
         extractor.inmet_dataframe(path)
 
 
@@ -71,15 +84,15 @@ def test_rejects_extra_metadata_line(extractor, write_inmet, metadata_rows):
 def test_rejects_invalid_metadata_row(extractor, write_inmet, metadata_rows, replacement):
     metadata_rows[4] = replacement
     path = write_inmet(metadata=metadata_rows)
-    with pytest.raises(ValueError):
-        extractor.inmet_metadata(path)
+    with pytest.raises(InvalidInmetCsvStructureError):
+        extractor.inmet_dataframe(path)
 
 
 def test_rejects_missing_observation_header(extractor, write_inmet):
     path = write_inmet()
     metadata_only = "\n".join(path.read_text(encoding="latin1").splitlines()[:8])
     path.write_text(metadata_only + "\n", encoding="latin1")
-    with pytest.raises(ValueError):
+    with pytest.raises(EmptyInmetFileError):
         extractor.inmet_dataframe(path)
 
 
@@ -103,13 +116,13 @@ def test_rejects_invalid_observation_header(
         for row in observation_rows:
             row.insert(-1, "1")
     path = write_inmet(header=columns, rows=observation_rows)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInmetCsvStructureError):
         extractor.inmet_dataframe(path)
 
 
 def test_rejects_wrong_delimiter(extractor, write_inmet):
     path = write_inmet(delimiter=",")
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInmetCsvStructureError):
         extractor.inmet_dataframe(path)
 
 
@@ -118,7 +131,7 @@ def test_rejects_value_in_trailing_unnamed_column(
 ):
     observation_rows[0][-1] = "42"
     path = write_inmet(rows=observation_rows)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInmetCsvStructureError):
         extractor.inmet_dataframe(path)
 
 
@@ -131,7 +144,7 @@ def test_rejects_inconsistent_observation_width(
     else:
         observation_rows[1].pop(-2)
     path = write_inmet(rows=observation_rows)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidInmetCsvStructureError):
         extractor.inmet_dataframe(path)
 
 
@@ -157,13 +170,14 @@ def test_batch_continues_after_malformed_csv(
 
     results = [
         (identifier, path, frame["Hora UTC"].tolist())
-        for identifier, path, frame in extractor.inmet_dataframes()
+        for identifier, path, metadata, frame in extractor.inmet_dataframes()
     ]
 
     assert results == [
         ("A001_2024", first, ["0000 UTC", "0100 UTC"]),
         ("A003_2024", last, ["0000 UTC"]),
     ]
+    assert_file_failure(batch_log, corrupt, r"InvalidInmetCsvStructureError")
     assert_file_failure(batch_log, corrupt, reason)
 
 
@@ -177,6 +191,9 @@ def test_batch_with_only_invalid_files_reports_each_failure(
     assert list(extractor_factory(2024).inmet_dataframes()) == []
 
     assert_file_failure(batch_log, empty, r"vazi[oa]|empty|no columns to parse")
+    assert_file_failure(
+        batch_log, wrong_delimiter, r"InvalidInmetCsvStructureError"
+    )
     assert_file_failure(
         batch_log, wrong_delimiter, r"delimit|separador|separator|cabeçalho|header|colun|column"
     )
@@ -202,7 +219,7 @@ def test_batch_continues_after_malformed_filename(
     valid = write_inmet(station="A003")
     results = list(extractor_factory(2024).inmet_dataframes())
 
-    assert [(identifier, path) for identifier, path, _ in results] == [
+    assert [(identifier, path) for identifier, path, _, _ in results] == [
         ("A003_2024", valid),
     ]
     assert_file_failure(
@@ -219,32 +236,28 @@ def test_batch_rejects_filename_year_different_from_requested_year(
 
     results = list(extractor_factory(2024).inmet_dataframes())
 
-    assert [(identifier, path) for identifier, path, _ in results] == [
+    assert [(identifier, path) for identifier, path, _, _ in results] == [
         ("A003_2024", valid),
     ]
     assert_file_failure(batch_log, misplaced, rf"\b{InmetYearMismatchError.__name__}\b")
 
 
-def test_batch_does_not_deliver_duplicate_station_year_identifiers(
+def test_batch_preserves_distinct_files_with_same_station_year(
     extractor_factory, write_inmet, batch_log,
 ):
-    first = write_inmet(station="A001")
+    # O identificador não é uma chave de deduplicação na camada Extract.
+    first = write_inmet(
+        station="A001", name="INMET_SE_SP_A001_TEST_01-01-2024_A_30-06-2024.CSV"
+    )
     other = write_inmet(
-        station="A001", name="INMET_SE_SP_A001_OTHER_01-01-2024_A_31-12-2024.CSV"
+        station="A001", name="INMET_SE_SP_A001_TEST_01-07-2024_A_31-12-2024.CSV"
     )
     unrelated = write_inmet(station="A002")
-    extractor = extractor_factory(2024)
-
-    results = [(identifier, path) for identifier, path, _ in extractor.inmet_dataframes()]
-
-    assert [result for result in results if result[0] != "A001_2024"] == [
-        ("A002_2024", unrelated),
+    results = list(extractor_factory(2024).inmet_dataframes())
+    assert [(identifier, path) for identifier, path, _, _ in results] == [
+        ("A001_2024", first), ("A001_2024", other), ("A002_2024", unrelated),
     ]
-    delivered = [path for identifier, path in results if identifier == "A001_2024"]
-    assert len(delivered) <= 1, f"Identificador A001_2024 repetido: {delivered!r}"
-    assert set(delivered) <= {first, other}
-    for excluded in {first, other}.difference(delivered):
-        assert_file_failure(batch_log, excluded, r"duplic|repet|colis|já existe|already exists")
+    assert not batch_log.records
 
 
 @pytest.mark.parametrize(
