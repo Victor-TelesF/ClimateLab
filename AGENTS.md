@@ -1,0 +1,195 @@
+# ClimateLab — orientações ao Codex
+
+## Objetivo e limites
+
+Este é um laboratório de aprendizado de Python e análise de dados meteorológicos.
+Ajude o autor a entender e revisar cada camada após sua implementação. Preserve
+a autoria: diagnostique, explique e proponha o próximo passo; só implemente uma
+solução quando houver pedido explícito para isso.
+
+- Responda em português, com explicações práticas e relatórios concisos.
+- Uma solicitação de revisão autoriza leitura e execução dos testes existentes,
+  mas não autoriza criar/editar testes nem modificar código de produção.
+- Só crie ou corrija testes após autorização explícita para essa etapa e escopo.
+  Um pedido como “crie os testes destes casos” já é autorização; não peça de novo.
+- Autorização para testes não autoriza mudanças em produção. Se um teste revelar
+  um bug, mantenha a evidência e reporte-o, mesmo que a suíte termine com falhas.
+- Só corrija produção quando o autor pedir expressamente. Restrinja a alteração
+  ao escopo autorizado; não faça refatorações, formatação ou melhorias paralelas.
+- Em auditorias, não entregue patches ou soluções completas prontas para copiar
+  sem pedido. Dê diagnóstico, exemplo de entrada/saída e pistas suficientes para
+  o autor investigar. Aprofunde a explicação quando solicitado.
+- Não crie commits, faça push ou publique relatórios sem pedido.
+
+## Mapa do projeto
+
+Confira a árvore real a cada tarefa; este mapa não afirma que etapas planejadas
+já estejam implementadas.
+
+| Caminho | Papel |
+| --- | --- |
+| `src/climatelab/etl/extract.py` | Extração INMET (`ExtractInmet`) e leitura de CSVs. |
+| `src/climatelab/utils/data_paths.py` | Descoberta de arquivos (`DataPaths`). |
+| `src/climatelab/utils/columns_name.py` | Nomes de colunas (`ColumnName`). |
+| `src/climatelab/exceptions/inmet_exception.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
+| `tests/conftest.py` | Fixtures de CSVs sintéticos e diretórios temporários. |
+| `tests/test_data_paths.py` | Cenários de descoberta de arquivos. |
+| `tests/test_extract_inmet.py` | Cenários funcionais da extração. |
+| `tests/test_extract_inmet_errors.py` | Cenários de erros e limites da extração. |
+| `tests/README.md` | Contratos e orientações da suíte; pode conter decisões em aberto. |
+| `docs/arquitetura.md`, `docs/fontes.md`, `docs/preparacao.md` | Arquitetura, formatos e preparação. |
+| `notebooks/` | Exploração; não reexecute nem regrave sem necessidade autorizada. |
+| `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
+| `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
+| `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
+
+Transformação, carga, clientes de API e análise devem seguir o mesmo fluxo quando
+forem implementados. Não crie essas camadas durante uma revisão da extração.
+
+## Etapa 1 — revisão da camada
+
+1. Leia as instruções aplicáveis, confira `git status --short`, o diff local e os
+   arquivos da camada. Preserve todas as alterações preexistentes, inclusive
+   arquivos não rastreados. Não use reset, checkout ou limpeza para preparar a revisão.
+2. Delimite a camada solicitada e inspecione seus consumidores e dependências
+   relevantes. Evite ampliar a tarefa para uma reescrita do projeto.
+3. Reconstrua o contrato: entradas válidas/inválidas, saída, tipos, esquema,
+   exceções, momento da falha, efeitos colaterais e comportamento em lote.
+4. Compare pedido/decisões explícitas do autor, documentação, testes e código.
+   O comportamento atual não é automaticamente o comportamento correto; testes
+   e documentação também podem estar desatualizados. Não escolha silenciosamente
+   uma fonte quando houver conflito. Registre a decisão pendente e continue a
+   análise dos pontos independentes dela.
+5. Revise o fluxo normal, limites e erros. Busque perda silenciosa de dados,
+   resultados incorretos, exceções ocultadas, uso excessivo de memória, falta de
+   isolamento e problemas de responsabilidade entre camadas. Diferencie bug
+   demonstrado, risco ainda não reproduzido e sugestão opcional de melhoria.
+6. Execute os testes existentes pertinentes conforme a seção de execução.
+   Reproduções adicionais devem usar dados sintéticos e local temporário, sem
+   criar testes permanentes ou editar o repositório durante a auditoria.
+7. Entregue achados priorizados, propostas de ajuste e uma matriz de cenários.
+   Pare antes de implementar ajustes ou escrever testes sem autorização.
+
+### Pontos de atenção na extração INMET
+
+Use como checklist de investigação, não como decisões já aprovadas:
+
+- Pasta ausente, caminho que é arquivo, pasta vazia e lote com todos os arquivos
+  rejeitados são situações distintas. Verifique o resultado esperado de cada uma.
+- Em geradores, separe erro no construtor, na chamada do método e no consumo com
+  `next`/iteração. Diferencie descoberta de caminhos de leitura do conteúdo.
+- Examine nomes de estações com espaços, acentos e `_`, nomes malformados,
+  código da estação, datas inválidas/invertidas e divergência de ano.
+- Para duplicatas de estação/ano, não invente qual arquivo deve prevalecer.
+- Distinga leitura direta e lote: quais erros propagam, quais permitem continuar,
+  e qual diagnóstico identifica o arquivo e o motivo da rejeição.
+- Verifique metadados, cabeçalho, largura das linhas, delimitador, codificação,
+  separador decimal, zeros, campos vazios e textos que pandas pode interpretar
+  como ausentes. Não confunda validação estrutural com transformação dos dados.
+- Examine a exceção efetivamente lançada e sua causa; não suponha que exceções
+  de domínio declaradas já sejam utilizadas pelos leitores.
+
+## Classificação das falhas
+
+Classifique a causa separadamente da gravidade. Não chame toda falha de pytest
+de bug em produção e não altere um teste apenas para deixá-lo verde.
+
+| Causa | Critério e encaminhamento |
+| --- | --- |
+| Bug de implementação | Código viola contrato confirmado; mostre evidência e proponha ajuste, sem corrigir automaticamente. |
+| Regressão | Comportamento antes atendido deixou de funcionar; demonstre com comparação equivalente e confira se houve mudança intencional de contrato. |
+| Teste/fixture incorreto ou desatualizado | Expectativa ou preparação contradiz contrato confirmado; explique por quê e proponha correção para a etapa autorizada. |
+| Contrato indefinido ou divergente | Existem expectativas incompatíveis ou decisão ausente; apresente alternativas e peça apenas a decisão necessária. |
+| Ambiente/dependência | Falha de importação, versão, permissão ou serviço impede a verificação; registre a limitação sem atribuí-la automaticamente à lógica. |
+| Lacuna de cobertura | Cenário relevante não é exercitado; proponha um caso com resultado esperado e vínculo com o contrato. |
+
+Uma falha pode ter mais de uma causa; indique a principal e eventuais fatores
+associados. Agrupe falhas por causa raiz sem esconder os cenários afetados.
+Priorize por impacto: P1 = alto (ex.: perda silenciosa de dados ou camada
+inutilizável); P2 = moderado (caso suportado produz resultado incorreto);
+P3 = baixo. Reserve P0 para situações críticas que exijam ação imediata.
+Sugestões de estilo não são bugs e não devem ofuscar os achados funcionais.
+
+## Etapa 2 — testes unitários autorizados
+
+1. Use a revisão e as decisões do autor para definir a matriz:
+   `achado → contrato → entrada → resultado/exceção → teste`.
+   Não transforme contrato pendente em uma expectativa arbitrária.
+2. Altere somente os testes e fixtures necessários ao escopo aprovado. Mudanças
+   em produção, dependências, lockfile, documentação ou configuração exigem
+   escopo explícito; reporte a necessidade antes de fazê-las.
+3. Teste comportamento observável, não detalhes internos ou a implementação
+   copiada. Inclua caso válido, limites e falhas relevantes, sem duplicar testes
+   ou perseguir uma porcentagem de cobertura sem valor prático.
+4. Reutilize fixtures adequadas; use `tmp_path`, dados sintéticos pequenos e
+   `monkeypatch`/mocks nas fronteiras externas. Não simule a própria lógica
+   que se pretende validar. Preserve o parser real quando seu comportamento
+   fizer parte do caso. Testes unitários não devem depender de rede ou dados reais.
+5. Verifique conteúdo, esquema e valores quando relevantes; para exceções,
+   confira tipo e momento da ocorrência. Para logs, use `caplog` e confira
+   informações úteis sem acoplar desnecessariamente a pontuação da mensagem.
+6. Para leitura sob demanda, consuma o gerador no ponto correto e verifique
+   ausência de leitura antecipada. Para lotes, confira também o arquivo válido
+   após o inválido quando a continuidade fizer parte do contrato confirmado.
+7. Não reduza asserções, remova cenários, capture `Exception` genericamente nem
+   adicione `skip`/`xfail` só para esconder falhas. Uma exceção precisa de motivo
+   explícito e autorizado; relate separadamente testes ignorados e esperados falhar.
+8. Execute os testes afetados e depois a suíte completa. Se um novo teste expuser
+   um bug de produção, explique a falha remanescente e entregue o teste coerente
+   com o contrato, sem modificar produção para fazê-lo passar.
+
+## Execução e verificação
+
+Execute na raiz. Consulte `pyproject.toml` e `uv.lock` antes de preparar ambiente;
+na configuração verificada, Python é `>=3.14,<3.15` e pytest pertence ao grupo `dev`.
+Prefira o ambiente existente e não atualize dependências para contornar falhas.
+
+```bash
+# Ambiente existente no Linux/WSL; evita bytecode e cache do pytest na auditoria.
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_extract_inmet.py tests/test_extract_inmet_errors.py
+.venv/bin/python -B -m pytest -q -p no:cacheprovider
+
+# Alternativa com o ambiente já sincronizado pelo uv.
+uv run --no-sync python -B -m pytest -q -p no:cacheprovider
+```
+
+Adapte a seleção de arquivos à camada; no Windows use o Python equivalente da
+`.venv`. Se o ambiente precisar ser preparado, reporte a necessidade e use
+`uv sync --locked` quando a preparação estiver autorizada e as permissões
+permitirem. Não modifique `pyproject.toml` ou `uv.lock` como parte de uma auditoria.
+
+- Informe comando, escopo, versão relevante, resultado e limites. Diferencie
+  falha de coleta/importação, teste falhando e teste que não foi executado.
+- Nunca reutilize números de uma revisão anterior como resultados atuais.
+- Só afirme regressão comprovada por execução quando comparar a mesma suíte
+  e ambiente contra as duas versões. Identifique os commits/estado local e
+  diferenças de preparação; não substitua o código da árvore de trabalho.
+- Se não puder executar, diga por quê e limite a conclusão à inspeção realizada.
+- Confira o diff/status ao terminar: durante auditoria, nenhum arquivo de projeto
+  deve ter sido alterado; durante testes, só os arquivos autorizados. Não reverta
+  alterações do autor ou mudanças concorrentes para restaurar uma aparência limpa.
+
+## Modelo de relatório
+
+Entregue no chat; só salve um relatório no repositório se solicitado. Use IDs
+estáveis para permitir pedidos como “explique R2” ou “crie os testes de R1 e R3”.
+
+```text
+Escopo: camada, arquivos e revisão/estado local analisado.
+Contrato: decisões confirmadas e pontos pendentes.
+
+Achados (por prioridade):
+R1 | P2 | causa | arquivo:linha
+Evidência: entrada/situação, esperado e observado; executado ou só inspecionado.
+Impacto: consequência concreta.
+Próximo passo: pista ou ajuste proposto, sem implementar a solução.
+
+Cenários propostos: ID | entrada | resultado esperado | contrato confirmado/pendente.
+Execução: comando; passaram/falharam/erros/ignorados; limitações relevantes.
+Alterações: nenhuma, ou lista dos arquivos autorizados alterados.
+Pendências: decisões e autorização ainda necessárias para o próximo passo.
+```
+
+Se não houver achados, diga “nenhum problema identificado no escopo verificado”,
+sem prometer ausência de bugs. Não inclua seções vazias nem repita uma longa
+explicação para várias falhas da mesma causa.
