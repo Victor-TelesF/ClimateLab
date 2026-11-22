@@ -1,12 +1,11 @@
-"""Nomes e coordenação independentes do defeito de leitura do CSV realista."""
+"""Nomes de arquivos, leitura direta e coordenação do lote."""
 
+import csv
 import logging
 from pathlib import Path
 from unittest.mock import call, patch
 
-import pandas as pd
 import pytest
-from pandas.errors import EmptyDataError, ParserError
 
 import climatelab.etl.extract as extract_module
 from climatelab.exceptions.inmet_exception import (
@@ -92,7 +91,7 @@ def test_paths_skip_each_name_error_and_continue_in_order(
     last = write_inmet(station="A006")
     caplog.set_level(logging.WARNING, logger=extract_module.__name__)
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "inmet_dataframe") as reader:
+    with patch.object(extractor, "read_inmet_csv") as reader:
         assert list(extractor.inmet_paths()) == [("A001_2024", first), ("A006_2024", last)]
         reader.assert_not_called()
     assert len(caplog.records) == 4
@@ -106,8 +105,8 @@ def test_only_rejected_names_end_without_no_files_error(extractor_factory, write
     write_inmet(name="bad.CSV")
     write_inmet(name="also_bad.CSV")
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "inmet_dataframe") as reader:
-        assert list(extractor.inmet_dataframes()) == []
+    with patch.object(extractor, "read_inmet_csv") as reader:
+        assert list(extractor.iter_file_records()) == []
         reader.assert_not_called()
     assert len(caplog.records) == 2
 
@@ -120,24 +119,17 @@ def test_batch_coordination_is_lazy_and_keeps_return_order(
     bad = write_inmet(station="A002")
     last = write_inmet(station="A003")
     extractor = extractor_factory(2024)
-    first_data = pd.DataFrame(observation_rows, columns=columns)
-    last_data = first_data.iloc[:1].copy()
-    first_metadata = pd.DataFrame(metadata_rows)
-    last_metadata = first_metadata.copy()
+    first_record = (metadata_rows, columns, observation_rows)
+    last_record = (metadata_rows, columns, observation_rows[:1])
     failure = error_type("falha de leitura sintética")
-    # Aqui isolamos somente o coordenador; os testes de leitura usam pandas real.
-    with patch.object(extractor, "inmet_dataframe", side_effect=[
-        (first_data, first_metadata), failure, (last_data, last_metadata),
+    with patch.object(extractor, "read_inmet_csv", side_effect=[
+        first_record, failure, last_record,
     ]) as reader:
-        iterator = extractor.inmet_dataframes()
+        iterator = extractor.iter_file_records()
         reader.assert_not_called()
-        result = next(iterator)
-        assert result[:2] == ("A001_2024", first)
-        assert result[2] is first_metadata and result[3] is first_data
+        assert next(iterator) == ("A001_2024", first, *first_record)
         assert reader.call_args_list == [call(first)]
-        result = next(iterator)
-        assert result[:2] == ("A003_2024", last)
-        assert result[2] is last_metadata and result[3] is last_data
+        assert next(iterator) == ("A003_2024", last, *last_record)
         assert reader.call_args_list == [call(first), call(bad), call(last)]
         with pytest.raises(StopIteration):
             next(iterator)
@@ -150,10 +142,10 @@ def test_batch_coordination_is_lazy_and_keeps_return_order(
 def test_all_csv_read_failures_end_with_one_warning_each(extractor_factory, write_inmet, caplog):
     paths = [write_inmet(station="A001"), write_inmet(station="A002")]
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "inmet_dataframe", side_effect=[
+    with patch.object(extractor, "read_inmet_csv", side_effect=[
         EmptyInmetFileError("vazio"), InvalidInmetCsvStructureError("estrutura inválida"),
     ]) as reader:
-        assert list(extractor.inmet_dataframes()) == []
+        assert list(extractor.iter_file_records()) == []
         assert reader.call_args_list == [call(path) for path in paths]
     assert len(caplog.records) == 2
     for path, record in zip(paths, caplog.records, strict=True):
@@ -161,27 +153,34 @@ def test_all_csv_read_failures_end_with_one_warning_each(extractor_factory, writ
         assert record.levelno == logging.WARNING
 
 
-@pytest.mark.parametrize(
-    ("parser_error", "expected"),
-    [(EmptyDataError, EmptyInmetFileError), (ParserError, InvalidInmetCsvStructureError)],
-)
-def test_read_errors_are_translated_to_domain_errors(extractor, monkeypatch, parser_error, expected):
-    error = parser_error("parser failure")
-    def fail(*args, **kwargs):
-        raise error
-    monkeypatch.setattr(extract_module, "read_csv", fail)
-    with pytest.raises(expected) as caught:
-        extractor.inmet_dataframe(Path("source.CSV"))
-    assert "source.CSV" in str(caught.value)
-    if parser_error is ParserError:
-        assert caught.value.__cause__ is error
+def test_csv_syntax_error_is_translated_with_its_cause(extractor, write_inmet):
+    path = write_inmet()
+    with path.open("a", encoding="latin1", newline="") as stream:
+        stream.write("value;" * 19 + '"unterminated')
+    with pytest.raises(InvalidInmetCsvStructureError) as caught:
+        extractor.read_inmet_csv(path)
+    assert path.name in str(caught.value)
+    assert isinstance(caught.value.__cause__, csv.Error)
+
+
+def test_batch_continues_if_discovered_file_disappears(extractor_factory, write_inmet, caplog):
+    missing = write_inmet(station="A001")
+    valid = write_inmet(station="A002")
+    extractor = extractor_factory(2024)
+    missing.unlink()
+    assert [record[:2] for record in extractor.iter_file_records()] == [("A002_2024", valid)]
+    assert len(caplog.records) == 1
+    warning = caplog.records[0]
+    assert warning.levelno == logging.WARNING
+    assert missing.name in warning.getMessage()
+    assert "FileNotFoundError" in warning.getMessage()
 
 
 def test_batch_does_not_hide_programming_errors(extractor_factory, write_inmet):
     write_inmet()
     extractor = extractor_factory(2024)
     error = RuntimeError("unexpected programming error")
-    with patch.object(extractor, "inmet_dataframe", side_effect=error):
+    with patch.object(extractor, "read_inmet_csv", side_effect=error):
         with pytest.raises(RuntimeError) as caught:
-            next(extractor.inmet_dataframes())
+            next(extractor.iter_file_records())
     assert caught.value is error

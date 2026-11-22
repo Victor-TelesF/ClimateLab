@@ -1,36 +1,32 @@
-"""Diagnóstico do parser, separado do contrato de aceitação do ExtractInmet.
+"""Perfis históricos do INMET reproduzidos com CSVs sintéticos."""
 
-Este teste documenta a incompatibilidade; os testes funcionais continuam
-exigindo que o extrator aceite o mesmo CSV, sem mock nem padding de metadados.
-"""
-
-import csv
-
-import pandas as pd
 import pytest
 
 
-def test_header_none_cannot_read_the_two_inmet_sections_as_one_table(
-    write_inmet, metadata_rows, columns, observation_rows,
+@pytest.mark.parametrize(
+    ("year", "date", "time"),
+    [
+        (2000, "2000-05-07", "00:00"),
+        (2010, "2010-01-01", "00:00"),
+        (2024, "2024/01/01", "0000 UTC"),
+    ],
+)
+def test_batch_reads_historical_profiles(
+    extractor_factory, write_inmet, metadata_rows, columns, observation_rows,
+    year, date, time,
 ):
-    path = write_inmet()
-    with path.open(encoding="latin1", newline="") as stream:
-        records = list(csv.reader(stream, delimiter=";"))
-    assert [len(row) for row in records] == [2] * 8 + [20] * 3
-    assert records == [*metadata_rows, columns, *observation_rows]
+    if year in (2000, 2010):
+        columns[:2] = ["DATA (YYYY-MM-DD)", "HORA (UTC)"]
+        columns[6] = "RADIACAO GLOBAL (KJ/m²)"
+        metadata_rows[0][0] = "REGIÃO:"
+        metadata_rows[2][0] = "ESTAÇÃO:"
+        metadata_rows[7] = ["DATA DE FUNDAÇÃO (YYYY-MM-DD):", "2000-05-07"]
+    row = observation_rows[0]
+    row[:2] = [date, time]
+    path = write_inmet(
+        year=year, metadata=metadata_rows, header=columns, rows=[row],
+    )
 
-    with pytest.raises(pd.errors.ParserError):
-        pd.read_csv(path, sep=";", header=None, encoding="latin1", dtype=str, keep_default_na=False)
-
-    # Controle: a tabela é válida quando lida sem os oito pares de metadados.
-    data = pd.read_csv(path, sep=";", skiprows=8, encoding="latin1", dtype=str, keep_default_na=False)
-    assert data.values.tolist() == observation_rows
-
-
-def test_pandas_alone_does_not_validate_short_rows(write_inmet, observation_rows):
-    observation_rows[1].pop(-2)
-    path = write_inmet(rows=observation_rows)
-    data = pd.read_csv(path, sep=";", skiprows=8, encoding="latin1", dtype=str, keep_default_na=False)
-    assert data.shape == (2, 20)
-    # Uma linha truncada pode ser aceita: ausência de ParserError não valida largura.
-    assert data.iloc[1, -1] == ""
+    assert list(extractor_factory(year).iter_file_records()) == [
+        (f"A702_{year}", path, metadata_rows, columns, [row])
+    ]
