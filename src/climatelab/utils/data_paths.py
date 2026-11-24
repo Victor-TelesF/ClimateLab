@@ -12,7 +12,7 @@ class DataPaths:
         folder = self.inmet / str(year)
 
         if not folder.exists():
-            raise FileNotFoundError("Caminho inválido ou inexistente: {folder}")
+            raise FileNotFoundError(f"Caminho inválido ou inexistente: {folder}")
     
         elif not folder.is_dir():
             raise NotADirectoryError(
