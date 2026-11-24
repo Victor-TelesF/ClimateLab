@@ -1,19 +1,12 @@
 [project]
 name = "climatelab"
 version = "0.1.0"
-description = "Laboratório de estudo de Python, pandas e matemática com dados meteorológicos."
+description = "Pipeline de engenharia de dados meteorológicos das estações automáticas do INMET."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "duckdb>=2.0.1",
-    "httpx>=0.28.1",
-    "ipykernel>=7.4.0",
-    "jupyterlab>=4.6.6",
-    "matplotlib>=3.11.2",
-    "numpy>=2.5.4",
-    "pandas>=3.1.1",
-    "pyarrow>=26.0.1",
-    "seaborn>=0.13.2",
+    "polars>=2.2.0",
 ]
 
 [build-system]
@@ -27,4 +20,9 @@ addopts = "-ra"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+]
+notebooks = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.6.6",
+    "pandas>=3.1.1",
 ]
