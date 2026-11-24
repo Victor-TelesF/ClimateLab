@@ -2,7 +2,7 @@
 
 ## Objetivo e limites
 
-Este é um laboratório de aprendizado de Python e análise de dados meteorológicos.
+O ClimateLab é um projeto de engenharia de dados meteorológicos do INMET.
 Ajude o autor a entender e revisar cada camada após sua implementação. Preserve
 a autoria: diagnostique, explique e proponha o próximo passo; só implemente uma
 solução quando houver pedido explícito para isso.
@@ -36,15 +36,17 @@ já estejam implementadas.
 | `tests/test_data_paths.py` | Cenários de descoberta de arquivos. |
 | `tests/test_extract_inmet.py` | Cenários funcionais da extração. |
 | `tests/test_extract_inmet_errors.py` | Cenários de erros e limites da extração. |
+| `tests/test_extract_inmet_contract.py`, `tests/test_inmet_csv_format.py` | Contratos de nome, leitura em lote e perfis históricos do CSV. |
 | `tests/README.md` | Contratos e orientações da suíte; pode conter decisões em aberto. |
 | `docs/arquitetura.md`, `docs/fontes.md`, `docs/preparacao.md` | Arquitetura, formatos e preparação. |
-| `notebooks/` | Exploração; não reexecute nem regrave sem necessidade autorizada. |
+| `docs/roadmap.md` | Etapas do pipeline e decisões em avaliação. |
+| `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
 
-Transformação, carga, clientes de API e análise devem seguir o mesmo fluxo quando
-forem implementados. Não crie essas camadas durante uma revisão da extração.
+Transformação, modelagem SQL e carga devem seguir o mesmo fluxo de revisão
+quando forem implementadas. Não crie essas camadas durante uma revisão da extração.
 
 ## Etapa 1 — revisão da camada
 
@@ -84,8 +86,8 @@ Use como checklist de investigação, não como decisões já aprovadas:
 - Distinga leitura direta e lote: quais erros propagam, quais permitem continuar,
   e qual diagnóstico identifica o arquivo e o motivo da rejeição.
 - Verifique metadados, cabeçalho, largura das linhas, delimitador, codificação,
-  separador decimal, zeros, campos vazios e textos que pandas pode interpretar
-  como ausentes. Não confunda validação estrutural com transformação dos dados.
+  separador decimal, zeros, campos vazios e sentinelas textuais. Diferencie
+  a validação estrutural da interpretação dos valores na transformação.
 - Examine a exceção efetivamente lançada e sua causa; não suponha que exceções
   de domínio declaradas já sejam utilizadas pelos leitores.
 
