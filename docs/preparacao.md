@@ -2,17 +2,17 @@
 
 ## Ambiente Python
 
-Use Python 3.14 e uv. Na raiz do repositório, o comando abaixo cria a `.venv` e instala o pacote local e as dependências do lockfile, incluindo pytest no grupo de desenvolvimento. [Instalação do uv](https://docs.astral.sh/uv/getting-started/installation/)
+Use uv na raiz do repositório. O projeto aceita Python 3.14 e o arquivo `.python-version` seleciona 3.14.4. O comando abaixo prepara a `.venv` a partir de `uv.lock` e inclui o grupo de desenvolvimento `dev`. [Instalação do uv](https://docs.astral.sh/uv/getting-started/installation/) · [Configuração do projeto](../pyproject.toml)
 
 ```bash
 uv sync --locked
 ```
 
-A suíte pode ser executada assim que o ambiente estiver pronto. [Execução e cobertura dos testes](../tests/README.md)
+Polars e DuckDB são as dependências principais para as futuras etapas de transformação e carga. Ambos têm suporte nativo a Parquet. A Extract v1 usa a biblioteca padrão. Os testes rodam com pytest do grupo `dev`, usando somente arquivos sintéticos. [Execução e cobertura dos testes](../tests/README.md)
 
 ## Dados do INMET
 
-1. No portal do INMET, selecione **ANO 2024 (AUTOMÁTICA)** e baixe o ZIP. Os arquivos meteorológicos são obtidos separadamente do clone. [Históricos anuais](https://portal.inmet.gov.br/dadoshistoricos)
+1. No portal do INMET, selecione **ANO 2024 (AUTOMÁTICA)** e baixe o ZIP. Os arquivos meteorológicos são obtidos separadamente do clone. [Históricos anuais](https://portal.inmet.gov.br/dadoshistoricos/)
 2. Extraia os CSVs diretamente em `data/raw/inmet/2024/`, preservando seus nomes. O extrator lista os arquivos nesse nível ao ser instanciado. Se adicionar CSVs depois, crie uma nova instância para incluí-los.
 
 ## Primeira leitura
@@ -39,10 +39,23 @@ for identificador, arquivo, metadados, cabecalho, observacoes in extrator.iter_f
     print(identificador, arquivo.name, len(observacoes))
 ```
 
-## Notebook de inventário
+## Notebooks históricos
 
-O inventário registra uma exploração anterior. A célula de leitura ainda chama o método removido `inmet_dataframe()` e precisa de adaptação para ser reexecutada com o extrator atual. Para explorar os exemplos acima no JupyterLab, inicie-o na raiz e selecione o kernel Python da `.venv`. [Notebook de inventário](../notebooks/01-inventario.ipynb)
+Para abrir os notebooks no JupyterLab, inclua o grupo opcional `notebooks` e selecione o kernel da `.venv`. Esse grupo reúne JupyterLab, ipykernel e pandas para o material histórico. [Grupos de dependências do uv](https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-groups)
 
 ```bash
-uv run --locked jupyter lab
+uv run --locked --group notebooks jupyter lab
+```
+
+O inventário ainda chama o método removido `inmet_dataframe()`. Seu título identifica A620 e a célula seleciona A223. Para ler dados com a API atual, use o exemplo da primeira leitura. O segundo notebook compara cabeçalhos em arquivos locais de 2000, 2010 e 2024. [Inventário](../notebooks/01-inventario.ipynb) · [Comparação de formatos](../notebooks/testes.ipynb)
+
+## Infraestrutura planejada
+
+O PostgreSQL será um serviço externo com armazenamento próprio, acessível aos consumidores mesmo entre execuções do pipeline. Docker está previsto para reproduzir o ambiente integrado. A preparação da Extract e a execução de pytest dispensam esses componentes.
+
+Na futura carga, o DuckDB usará a extensão oficial `postgres`. Na primeira instalação, `INSTALL` obtém a extensão do repositório do DuckDB. `LOAD` a disponibiliza na sessão que fará a transferência. Em Python, abra uma conexão com `duckdb.connect()` e use o método `execute()` dessa conexão para cada instrução SQL. [Extensão PostgreSQL do DuckDB](https://duckdb.org/docs/2.0/core_extensions/postgres/overview)
+
+```sql
+INSTALL postgres;
+LOAD postgres;
 ```
