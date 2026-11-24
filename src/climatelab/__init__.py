@@ -1,1 +1,1 @@
-"""ClimateLab utilities for meteorological data studies."""
+"""ClimateLab data engineering pipeline for INMET weather observations."""
