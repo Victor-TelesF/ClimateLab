@@ -1,1 +1,1 @@
-"""ClimateLab data engineering pipeline for INMET weather observations."""
+"""Pipeline de engenharia de dados das observações meteorológicas do INMET."""

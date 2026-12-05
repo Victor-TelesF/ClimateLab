@@ -2,7 +2,16 @@ from dataclasses import dataclass
 
 @dataclass
 class ColumnName:
-    """Class for keeping track of column names."""
+    """Rótulos de colunas do perfil de 2024 dos CSVs do INMET.
+
+    Cada atributo guarda o texto original do rótulo, com acentuação, caixa e
+    unidade, como aparece no cabeçalho do arquivo. Os valores não são
+    normalizados e variam entre os perfis históricos.
+
+    Attributes:
+        data: Rótulo da data da observação.
+        hora_utc: Rótulo da hora da observação, em UTC.
+    """
     data: str = "Data"
     hora_utc: str = "Hora UTC"
     precipitacao_total_horario: str = "PRECIPITAÇÃO TOTAL, HORÁRIO (mm)"

@@ -15,29 +15,59 @@ from climatelab.exceptions.inmet_exception import (
     NoInmetFilesFoundError,
 )
 from climatelab.utils.data_paths import DataPaths
+from climatelab.utils.inmet_file_record import InmetFileRecord
+
 
 logger = logging.getLogger(__name__)
 
 
 class ExtractInmet:
+    """Extrai os CSVs anuais das estações automáticas do INMET.
+
+    A classe descobre os arquivos de um ano, valida o nome e a estrutura de
+    cada um e entrega o conteúdo bruto, sem interpretar tipos nem valores.
+    Arquivos rejeitados por motivos recuperáveis geram um aviso no log e não
+    interrompem a leitura em lote.
+    """
+
     def __init__(self, year: int) -> None:
+        """Descobre os CSVs da pasta do ano solicitado.
+
+        A lista de caminhos é fixada aqui. Para incluir arquivos adicionados
+        depois, crie uma nova instância. Nenhum arquivo é aberto.
+
+        Args:
+            year: Ano esperado como ano final no nome de cada arquivo.
+
+        Raises:
+            FileNotFoundError: Se a pasta do ano não existir.
+            NotADirectoryError: Se o caminho do ano não for uma pasta.
+        """
         self._data_paths = DataPaths()
         self._year = year
         self._paths = self._data_paths.csv_paths(year)
 
-    @property
-    def data_paths(self) -> DataPaths:
-        return self._data_paths
-
-    @property
-    def paths(self) -> list[Path]:
-        return self._paths
-
-    @property
-    def year(self) -> int:
-        return self._year
 
     def _validate_filename(self, file: Path) -> str:
+        """Valida o nome do arquivo e devolve seu identificador.
+
+        O nome deve seguir o padrão oficial, como
+        ``INMET_SE_RJ_A620_NOME DA ESTACAO_01-01-2024_A_31-12-2024.CSV``.
+        O nome da estação pode conter espaços, acentos e ``_``.
+
+        Args:
+            file: Caminho do CSV.
+
+        Returns:
+            Código da estação e ano final, como ``"A620_2024"``.
+
+        Raises:
+            InvalidInmetFilenameError: Se o nome não seguir o padrão.
+            InvalidInmetDateError: Se alguma das datas não existir.
+            InvalidInmetDateRangeError: Se a data inicial for posterior à
+                final.
+            InmetYearMismatchError: Se o ano final diferir do solicitado.
+        """
         pattern = re.compile(
             r"INMET_[A-Z]{1,2}_[A-Z]{2}_"
             r"(?P<station_code>[A-Z][0-9]{3})_.+_"
@@ -65,21 +95,33 @@ class ExtractInmet:
             )
 
         file_year = end_date.year
-        if file_year != self.year:
+        if file_year != self._year:
             raise InmetYearMismatchError(
                 f"Ano do arquivo ({file_year}) diferente do solicitado "
-                f"({self.year}): {file.name}"
+                f"({self._year}): {file.name}"
             )
 
         return f"{match['station_code']}_{file_year}"
 
-    def inmet_paths(self) -> Iterator[tuple[str, Path]]:
-        if not self.paths:
+    def _inmet_paths(self) -> Iterator[tuple[str, Path]]:
+        """Gera os arquivos com nome válido, na ordem de descoberta.
+
+        É um gerador: a validação ocorre durante o consumo. Arquivos com nome
+        rejeitado são registrados como aviso e ignorados.
+
+        Yields:
+            Tuplas ``(file_id, caminho)`` de cada arquivo com nome válido.
+
+        Raises:
+            NoInmetFilesFoundError: No primeiro avanço, se a pasta do ano não
+                tiver nenhum CSV.
+        """
+        if not self._paths:
             raise NoInmetFilesFoundError(
-                f"Nenhum CSV disponível para {self.year}"
+                f"Nenhum CSV disponível para {self._year}"
             )
 
-        for file in self.paths:
+        for file in self._paths:
             try:
                 identifier = self._validate_filename(file)
             except (
@@ -97,15 +139,107 @@ class ExtractInmet:
                 continue
             yield identifier, file
 
+    def _read_inmet_csv(
+            self, file: Path
+        ) -> tuple[list[list[str]], list[str], list[list[str]]]:
+            """Lê o CSV e valida sua estrutura.
+
+            Usa Latin-1, delimitador ``;`` e ``strict=True``. Os oito primeiros
+            registros são metadados, o seguinte é o cabeçalho de 20 campos e o
+            restante são as observações. Todos os valores permanecem como texto.
+
+            Args:
+                file: Caminho do CSV.
+
+            Returns:
+                Tupla ``(metadados, cabeçalho, observações)``.
+
+            Raises:
+                EmptyInmetFileError: Se faltar algum registro de metadados ou
+                    o cabeçalho, ou se não houver observações.
+                InvalidInmetCsvStructureError: Se a sintaxe CSV for inválida,
+                    se o cabeçalho não tiver 20 campos ou não começar por um
+                    par de rótulos temporais conhecido, ou se alguma
+                    observação tiver largura diferente da do cabeçalho.
+                FileNotFoundError: Se o arquivo não puder ser aberto por
+                    ausência.
+                IsADirectoryError: Se o caminho for uma pasta.
+                PermissionError: Se não houver permissão de leitura.
+            """
+            with file.open(encoding="latin1", newline="") as stream:
+                reader = csv.reader(stream, delimiter=";", strict=True)
+                try:
+                    metadata = []
+                    for _ in range(8):
+                        row = next(reader, None)
+                        if not row:
+                            raise EmptyInmetFileError(
+                                f"Metadados incompletos: {file.name}"
+                            )
+                        metadata.append(row)
+    
+                    header = next(reader, None)
+                    if not header:
+                        raise EmptyInmetFileError(f"Cabeçalho vazio: {file.name}")
+                    if len(header) != 20:
+                        raise InvalidInmetCsvStructureError(
+                            f"Quantidade inesperada de colunas: {file.name}"
+                        )
+    
+                    time_headers = {
+                        ("Data", "Hora UTC"),
+                        ("DATA (YYYY-MM-DD)", "HORA (UTC)"),
+                    }
+                    if tuple(header[:2]) not in time_headers:
+                        raise InvalidInmetCsvStructureError(
+                            f"Cabeçalho desconhecido: {file.name}"
+                        )
+    
+                    observations = list(reader)
+                except csv.Error as error:
+                    raise InvalidInmetCsvStructureError(
+                        f"Estrutura CSV inválida: {file.name}"
+                    ) from error
+    
+            if not observations:
+                raise EmptyInmetFileError(f"Arquivo sem observações: {file.name}")
+    
+            invalid_widths = [
+                (record_number, len(row))
+                for record_number, row in enumerate(observations, start=10)
+                if len(row) != len(header)
+            ]
+            if invalid_widths:
+                raise InvalidInmetCsvStructureError(
+                    f"Arquivo {file.name} contém {len(invalid_widths)} "
+                    f"observações com quantidade incorreta de campos. "
+                    f"Registros: {invalid_widths[:5]}"
+                )
+    
+            return metadata, header, observations
+    
     def iter_file_records(
         self,
-    ) -> Iterator[
-        tuple[str, Path, list[list[str]], list[str], list[list[str]]]
-    ]:
-        """Yield identifier, path, metadata, header and observations per file."""
-        for identifier, file in self.inmet_paths():
+    ) -> Iterator[InmetFileRecord]:
+        """Gera um registro para cada CSV aceito, sob demanda.
+
+        Abre um arquivo por vez, conforme o consumo, e mantém em memória todas
+        as observações do arquivo atual. Rejeições recuperáveis (nome inválido,
+        estrutura inválida, arquivo vazio ou falha ao abrir) são registradas
+        como aviso, com arquivo, tipo da exceção e motivo, e a leitura segue
+        para o próximo arquivo. Se todos forem rejeitados, o gerador termina
+        sem emitir registros.
+
+        Yields:
+            Um ``InmetFileRecord`` por arquivo aceito, na ordem de descoberta.
+
+        Raises:
+            NoInmetFilesFoundError: No primeiro avanço, se a pasta do ano não
+                tiver nenhum CSV.
+        """
+        for identifier, file in self._inmet_paths():
             try:
-                metadata, header, observations = self.read_inmet_csv(file)
+                metadata, header, observations = self._read_inmet_csv(file)
             except (
                 EmptyInmetFileError,
                 InvalidInmetCsvStructureError,
@@ -120,60 +254,15 @@ class ExtractInmet:
                     error,
                 )
                 continue
-            yield identifier, file, metadata, header, observations
 
-    def read_inmet_csv(
-        self, file: Path
-    ) -> tuple[list[list[str]], list[str], list[list[str]]]:
-        """Read raw metadata, the observation header and observation rows."""
-        with file.open(encoding="latin1", newline="") as stream:
-            reader = csv.reader(stream, delimiter=";", strict=True)
-            try:
-                metadata = []
-                for _ in range(8):
-                    row = next(reader, None)
-                    if not row:
-                        raise EmptyInmetFileError(
-                            f"Metadados incompletos: {file.name}"
-                        )
-                    metadata.append(row)
-
-                header = next(reader, None)
-                if not header:
-                    raise EmptyInmetFileError(f"Cabeçalho vazio: {file.name}")
-                if len(header) != 20:
-                    raise InvalidInmetCsvStructureError(
-                        f"Quantidade inesperada de colunas: {file.name}"
-                    )
-
-                time_headers = {
-                    ("Data", "Hora UTC"),
-                    ("DATA (YYYY-MM-DD)", "HORA (UTC)"),
-                }
-                if tuple(header[:2]) not in time_headers:
-                    raise InvalidInmetCsvStructureError(
-                        f"Cabeçalho desconhecido: {file.name}"
-                    )
-
-                observations = list(reader)
-            except csv.Error as error:
-                raise InvalidInmetCsvStructureError(
-                    f"Estrutura CSV inválida: {file.name}"
-                ) from error
-
-        if not observations:
-            raise EmptyInmetFileError(f"Arquivo sem observações: {file.name}")
-
-        invalid_widths = [
-            (record_number, len(row))
-            for record_number, row in enumerate(observations, start=10)
-            if len(row) != len(header)
-        ]
-        if invalid_widths:
-            raise InvalidInmetCsvStructureError(
-                f"Arquivo {file.name} contém {len(invalid_widths)} "
-                f"observações com quantidade incorreta de campos. "
-                f"Registros: {invalid_widths[:5]}"
+            logger.debug(
+                "Arquivo extraído | id=%s | linhas=%d",
+                identifier,
+                len(observations),
             )
 
-        return metadata, header, observations
+            yield InmetFileRecord(file_id=identifier,
+                                    path=file,
+                                    metadata=metadata,
+                                    header=header,
+                                    rows=observations)
