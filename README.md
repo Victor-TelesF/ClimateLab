@@ -27,7 +27,7 @@ flowchart LR
 | 2. Transform | Planejada | Esquema, tipos, unidades e timestamps, regras de qualidade, quarentena e saída em Parquet (Polars). |
 | 3. Database Design | Planejada | Modelagem SQL, restrições e migrações versionadas. |
 | 4. Load | Planejada | Parquet → staging via DuckDB (extensão `postgres`) e publicação transacional e idempotente. |
-| 5. Pipeline Integration | Planejada | Orquestração ponta a ponta, configuração centralizada e Docker. |
+| 5. Pipeline Integration | Planejada | Coleta automática dos CSVs, execução ponta a ponta por comando local, configuração centralizada, PostgreSQL em Docker Compose e CI para os testes. |
 | 6. Performance & Observability | Planejada | Tempo, CPU, RAM, I/O, vazão e métricas de qualidade por execução. |
 
 ## Início rápido
@@ -43,19 +43,19 @@ uv sync --locked
 3. Abra o interpretador com `uv run --locked python`:
 
 ```python
-from climatelab.etl.extract import ExtractInmet
+from climatelab.etl.extract import InmetExtractor
 
-extrator = ExtractInmet(year=2024)
+extrator = InmetExtractor(year=2024)
 
 for registro in extrator.iter_file_records():
     print(registro.file_id, registro.path.name, len(registro.rows))
 ```
 
-Os arquivos rejeitados geram um aviso no log. Para gravá-los em `logs/climatelab.log`, chame `configure_logging()` de `climatelab.loggin_config` antes da leitura.
+Os arquivos rejeitados geram um aviso no log. Para gravá-los em `logs/climatelab.log`, chame `configure_logging()` de `climatelab.logging_config` antes da leitura.
 
 ## Extract v1
 
-O construtor de `ExtractInmet` descobre os CSVs da pasta anual (`DataPaths.csv_paths`, ordenados por caminho). `iter_file_records()` abre um arquivo por vez, conforme o consumo, e entrega um `InmetFileRecord` por CSV aceito. Para incluir CSVs adicionados depois, crie uma nova instância.
+O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`DataPaths.csv_paths`, ordenados por caminho). `iter_file_records()` abre um arquivo por vez, conforme o consumo, e entrega um `InmetFileRecord` por CSV aceito. Para incluir CSVs adicionados depois, crie uma nova instância.
 
 | Campo de `InmetFileRecord` | Tipo | Conteúdo |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ Cada aviso informa arquivo, tipo da exceção e motivo.
 uv run --locked pytest -q
 ```
 
-A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos em diretórios temporários (fixtures em `tests/conftest.py`) e dispensa banco, Docker e dados reais.
+A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos em diretórios temporários (fixtures em `tests/conftest.py`) e dispensa banco, Docker e dados reais. Os testes de integração com o PostgreSQL entram com a etapa 4.
 
 | Arquivo | Foco |
 | --- | --- |
@@ -103,7 +103,7 @@ A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos
 | `test_extract_inmet.py` | Campos do registro, ordem, acentos, vazios, zeros, sentinelas e leitura sob demanda. |
 | `test_extract_inmet_errors.py` | Erros de estrutura, avisos, continuidade do lote e duplicatas de estação/ano. |
 | `test_extract_inmet_contract.py` | Nomes e datas, causa do erro de sintaxe, falhas de abertura e erro inesperado. |
-| `test_inmet_csv_format.py` | Perfis sintéticos de 2000, 2010 e 2024. |
+| `test_historical_profiles.py` | Perfis sintéticos de 2000, 2010 e 2024. |
 
 ## Decisões em aberto
 
@@ -112,7 +112,7 @@ A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos
 - **Banco e carga:** chave de uma observação, regra para conflitos, unidade de transação e estratégia de reprocessamento.
 - **Operação:** como coletar e armazenar métricas das execuções.
 
-Ficam **fora do escopo** a análise exploratória, a pesquisa climática, dashboards e modelos de aprendizado de máquina. Esses projetos poderão consumir os dados publicados.
+O pipeline roda **localmente**: só o PostgreSQL usa Docker (Compose), e o restante executa na máquina com `uv`. Ficam **fora do escopo** a execução em nuvem, a containerização do pipeline, a análise exploratória, a pesquisa climática, dashboards e modelos de aprendizado de máquina. Esses projetos poderão consumir os dados publicados.
 
 ## Estrutura
 
@@ -123,9 +123,11 @@ ClimateLab/
 ├── notebooks/              # Notebooks históricos (grupo `notebooks` do uv)
 ├── outputs/                # Figuras e tabelas auxiliares
 ├── src/climatelab/
-│   ├── etl/                # ExtractInmet
-│   ├── exceptions/         # Exceções de domínio
-│   └── utils/              # DataPaths, InmetFileRecord, nomes de colunas
+│   ├── etl/                # InmetExtractor
+│   ├── exceptions.py       # Exceções de domínio
+│   ├── logging_config.py   # configure_logging
+│   ├── models.py           # InmetFileRecord
+│   └── utils/              # DataPaths, ColumnName
 ├── tests/                  # Suíte pytest
 └── pyproject.toml          # Dependências e configuração
 ```
