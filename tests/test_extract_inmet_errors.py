@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from climatelab.exceptions.inmet_exception import (
+from climatelab.exceptions import (
     EmptyInmetFileError,
     InvalidInmetCsvStructureError,
     InmetYearMismatchError,

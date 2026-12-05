@@ -21,7 +21,7 @@ def extractor_factory(monkeypatch, inmet_root):
     monkeypatch.setattr(
         extract_module, "DataPaths", lambda: DataPaths(inmet=inmet_root)
     )
-    return extract_module.ExtractInmet
+    return extract_module.InmetExtractor
 
 
 @pytest.fixture

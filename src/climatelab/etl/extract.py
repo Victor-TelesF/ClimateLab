@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
-from climatelab.exceptions.inmet_exception import (
+from climatelab.exceptions import (
     EmptyInmetFileError,
     InmetYearMismatchError,
     InvalidInmetCsvStructureError,
@@ -15,13 +15,13 @@ from climatelab.exceptions.inmet_exception import (
     NoInmetFilesFoundError,
 )
 from climatelab.utils.data_paths import DataPaths
-from climatelab.utils.inmet_file_record import InmetFileRecord
+from climatelab.models import InmetFileRecord
 
 
 logger = logging.getLogger(__name__)
 
 
-class ExtractInmet:
+class InmetExtractor:
     """Extrai os CSVs anuais das estações automáticas do INMET.
 
     A classe descobre os arquivos de um ano, valida o nome e a estrutura de

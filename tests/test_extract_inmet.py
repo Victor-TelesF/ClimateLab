@@ -5,11 +5,11 @@ from unittest.mock import patch
 
 import pytest
 
-from climatelab.exceptions.inmet_exception import (
+from climatelab.exceptions import (
     InvalidInmetCsvStructureError,
     NoInmetFilesFoundError,
 )
-from climatelab.utils.inmet_file_record import InmetFileRecord
+from climatelab.models import InmetFileRecord
 
 
 def test_metadata_preserves_all_eight_fields_as_strings(

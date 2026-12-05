@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 import climatelab.etl.extract as extract_module
-from climatelab.exceptions.inmet_exception import (
+from climatelab.exceptions import (
     EmptyInmetFileError,
     InvalidInmetCsvStructureError,
     InvalidInmetDateError,
@@ -16,7 +16,7 @@ from climatelab.exceptions.inmet_exception import (
     InvalidInmetFilenameError,
     InmetYearMismatchError,
 )
-from climatelab.utils.inmet_file_record import InmetFileRecord
+from climatelab.models import InmetFileRecord
 
 
 @pytest.mark.parametrize("station_name", ["SAO PAULO - MIRANTE", "SAO_PAULO_MIRANTE", "SÃO PAULO"])
