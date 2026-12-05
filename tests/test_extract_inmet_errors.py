@@ -2,6 +2,7 @@
 
 import logging
 import re
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -39,31 +40,31 @@ def test_rejects_empty_file(extractor, write_inmet):
     path = write_inmet()
     path.write_bytes(b"")
     with pytest.raises(EmptyInmetFileError, match=re.escape(path.name)):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 def test_rejects_truncated_metadata(extractor, write_inmet, metadata_rows):
     path = write_inmet(metadata=metadata_rows[:-1])
     with pytest.raises(InvalidInmetCsvStructureError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 @pytest.mark.parametrize("metadata_count", [0, 7, 8])
 def test_metadata_without_table_is_empty(extractor, write_inmet, metadata_rows, metadata_count):
     path = write_inmet(metadata=metadata_rows[:metadata_count], header=[], rows=[])
     with pytest.raises(EmptyInmetFileError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 def test_header_without_measurements_is_empty(extractor, write_inmet):
     with pytest.raises(EmptyInmetFileError):
-        extractor.read_inmet_csv(write_inmet(rows=[]))
+        extractor._read_inmet_csv(write_inmet(rows=[]))
 
 
 def test_rejects_extra_metadata_line(extractor, write_inmet, metadata_rows):
     path = write_inmet(metadata=[*metadata_rows, ["UNEXPECTED:", "extra"]])
     with pytest.raises(InvalidInmetCsvStructureError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 @pytest.mark.parametrize(
@@ -75,10 +76,13 @@ def test_rejects_extra_metadata_line(extractor, write_inmet, metadata_rows):
         pytest.param(["LATITUDE:", "-23,496294", "extra"], id="extra_field"),
     ],
 )
-def test_preserves_nonempty_metadata_records(extractor, write_inmet, metadata_rows, replacement):
+def test_preserves_nonempty_metadata_records(
+    extractor_factory, write_inmet, metadata_rows, replacement,
+):
     metadata_rows[4] = replacement
-    metadata, _, _ = extractor.read_inmet_csv(write_inmet(metadata=metadata_rows))
-    assert metadata == metadata_rows
+    write_inmet(metadata=metadata_rows)
+    (record,) = extractor_factory(2024).iter_file_records()
+    assert record.metadata == metadata_rows
 
 
 def test_rejects_missing_observation_header(extractor, write_inmet):
@@ -86,7 +90,7 @@ def test_rejects_missing_observation_header(extractor, write_inmet):
     metadata_only = "\n".join(path.read_text(encoding="latin1").splitlines()[:8])
     path.write_text(metadata_only + "\n", encoding="latin1")
     with pytest.raises(EmptyInmetFileError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 @pytest.mark.parametrize(
@@ -110,40 +114,47 @@ def test_rejects_invalid_observation_header(
             row.insert(-1, "1")
     path = write_inmet(header=columns, rows=observation_rows)
     with pytest.raises(InvalidInmetCsvStructureError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
 def test_rejects_wrong_delimiter(extractor, write_inmet):
     path = write_inmet(delimiter=",")
     with pytest.raises(InvalidInmetCsvStructureError):
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
 
 
-def test_preserves_repeated_measurement_labels(extractor, write_inmet, columns):
+def test_preserves_repeated_measurement_labels(extractor_factory, write_inmet, columns):
     columns[3] = columns[2]
-    _, header, _ = extractor.read_inmet_csv(write_inmet(header=columns))
-    assert header == columns
+    write_inmet(header=columns)
+    (record,) = extractor_factory(2024).iter_file_records()
+    assert record.header == columns
 
 
 def test_preserves_value_in_trailing_unnamed_column(
-    extractor, write_inmet, observation_rows,
+    extractor_factory, write_inmet, observation_rows,
 ):
     observation_rows[0][-1] = "42"
-    _, _, observations = extractor.read_inmet_csv(write_inmet(rows=observation_rows))
-    assert observations == observation_rows
+    write_inmet(rows=observation_rows)
+    (record,) = extractor_factory(2024).iter_file_records()
+    assert record.rows == observation_rows
 
 
 @pytest.mark.parametrize("problem", ["too_many_fields", "too_few_fields"])
+@pytest.mark.parametrize(
+    "row_index", [pytest.param(0, id="first_row"), pytest.param(1, id="second_row")],
+)
 def test_rejects_inconsistent_observation_width(
-    extractor, write_inmet, observation_rows, problem,
+    extractor_factory, write_inmet, observation_rows, batch_log, problem, row_index,
 ):
     if problem == "too_many_fields":
-        observation_rows[1].append("unexpected")
+        observation_rows[row_index].append("unexpected")
     else:
-        observation_rows[1].pop(-2)
+        observation_rows[row_index].pop(-2)
     path = write_inmet(rows=observation_rows)
-    with pytest.raises(InvalidInmetCsvStructureError):
-        extractor.read_inmet_csv(path)
+
+    assert list(extractor_factory(2024).iter_file_records()) == []
+    assert_file_failure(batch_log, path, InvalidInmetCsvStructureError.__name__)
+    assert_file_failure(batch_log, path, r"quantidade incorreta de campos")
 
 
 @pytest.mark.parametrize(
@@ -168,8 +179,8 @@ def test_batch_continues_after_malformed_csv(
     extractor = extractor_factory(2024)
 
     results = [
-        (identifier, path, [row[1] for row in observations])
-        for identifier, path, _, _, observations in extractor.iter_file_records()
+        (record.file_id, record.path, [row[1] for row in record.rows])
+        for record in extractor.iter_file_records()
     ]
 
     assert results == [
@@ -218,7 +229,7 @@ def test_batch_continues_after_malformed_filename(
     valid = write_inmet(station="A003")
     results = list(extractor_factory(2024).iter_file_records())
 
-    assert [(identifier, path) for identifier, path, _, _, _ in results] == [
+    assert [(record.file_id, record.path) for record in results] == [
         ("A003_2024", valid),
     ]
     assert_file_failure(
@@ -235,7 +246,7 @@ def test_batch_rejects_filename_year_different_from_requested_year(
 
     results = list(extractor_factory(2024).iter_file_records())
 
-    assert [(identifier, path) for identifier, path, _, _, _ in results] == [
+    assert [(record.file_id, record.path) for record in results] == [
         ("A003_2024", valid),
     ]
     assert_file_failure(batch_log, misplaced, rf"\b{InmetYearMismatchError.__name__}\b")
@@ -254,12 +265,32 @@ def test_batch_preserves_distinct_files_with_same_station_year(
     )
     unrelated = write_inmet(station="A002")
     results = list(extractor_factory(2024).iter_file_records())
-    assert [(identifier, path) for identifier, path, _, _, _ in results] == [
+    assert [(record.file_id, record.path) for record in results] == [
         ("A001_2024", first), ("A001_2024", other), ("A002_2024", unrelated),
     ]
-    assert results[0][4] == observation_rows
-    assert results[1][4] == [["2024/07/01", *observation_rows[1][1:]]]
-    assert not batch_log.records
+    assert results[0].rows == observation_rows
+    assert results[1].rows == [["2024/07/01", *observation_rows[1][1:]]]
+    assert not [r for r in batch_log.records if r.levelno >= logging.WARNING], batch_log.text
+
+
+def test_batch_logs_debug_for_each_accepted_file_only(
+    extractor_factory, write_inmet, observation_rows, batch_log,
+):
+    first = write_inmet(station="A001")
+    rejected = write_inmet(station="A002")
+    rejected.write_bytes(b"")
+    last = write_inmet(station="A003", rows=[observation_rows[0]])
+
+    results = list(extractor_factory(2024).iter_file_records())
+
+    assert [record.path for record in results] == [first, last]
+    accepted = [r.getMessage() for r in batch_log.records if r.levelno == logging.DEBUG]
+    assert len(accepted) == 2, batch_log.text
+    for message, record in zip(accepted, results, strict=True):
+        assert re.search(rf"\b{record.file_id}\b", message), message
+        assert re.search(rf"\b{len(record.rows)}\b", message), message
+    assert not any(rejected.name in message for message in accepted)
+    assert_file_failure(batch_log, rejected, r"metadados incompletos")
 
 
 @pytest.mark.parametrize(
@@ -286,14 +317,16 @@ def test_batch_reads_on_demand_when_skipping_invalid_file(
     last = write_inmet(station="A003")
     extractor = extractor_factory(2024)
 
-    with patch.object(extractor, "read_inmet_csv", wraps=extractor.read_inmet_csv) as read:
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as open_file:
         iterator = extractor.iter_file_records()
-        read.assert_not_called()
-        assert next(iterator)[:2] == ("A001_2024", first)
-        read.assert_called_once_with(first)
+        open_file.assert_not_called()
+        first_record = next(iterator)
+        assert (first_record.file_id, first_record.path) == ("A001_2024", first)
+        assert [entry.args[0] for entry in open_file.call_args_list] == [first]
 
-        assert next(iterator)[:2] == ("A003_2024", last)
-        assert read.call_args.args == (last,)
+        last_record = next(iterator)
+        assert (last_record.file_id, last_record.path) == ("A003_2024", last)
+        assert [entry.args[0] for entry in open_file.call_args_list] == [first, empty, last]
         assert_file_failure(batch_log, empty, r"metadados incompletos")
         with pytest.raises(StopIteration):
             next(iterator)

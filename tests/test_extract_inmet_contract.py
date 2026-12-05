@@ -3,7 +3,7 @@
 import csv
 import logging
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -16,6 +16,7 @@ from climatelab.exceptions.inmet_exception import (
     InvalidInmetFilenameError,
     InmetYearMismatchError,
 )
+from climatelab.utils.inmet_file_record import InmetFileRecord
 
 
 @pytest.mark.parametrize("station_name", ["SAO PAULO - MIRANTE", "SAO_PAULO_MIRANTE", "SÃO PAULO"])
@@ -76,7 +77,7 @@ def test_filename_accepts_leap_day_and_uses_end_year(extractor, start, end):
     assert extractor._validate_filename(path) == "A702_2024"
 
 
-def test_paths_skip_each_name_error_and_continue_in_order(
+def test_batch_skips_each_name_error_and_continues_in_order(
     extractor_factory, write_inmet, caplog,
 ):
     first = write_inmet(station="A001")
@@ -91,9 +92,12 @@ def test_paths_skip_each_name_error_and_continue_in_order(
     last = write_inmet(station="A006")
     caplog.set_level(logging.WARNING, logger=extract_module.__name__)
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "read_inmet_csv") as reader:
-        assert list(extractor.inmet_paths()) == [("A001_2024", first), ("A006_2024", last)]
-        reader.assert_not_called()
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as open_file:
+        results = list(extractor.iter_file_records())
+        assert [(record.file_id, record.path) for record in results] == [
+            ("A001_2024", first), ("A006_2024", last),
+        ]
+        assert [entry.args[0] for entry in open_file.call_args_list] == [first, last]
     assert len(caplog.records) == 4
     for (name, error), record in zip(bad_names, caplog.records, strict=True):
         message = record.getMessage()
@@ -105,51 +109,69 @@ def test_only_rejected_names_end_without_no_files_error(extractor_factory, write
     write_inmet(name="bad.CSV")
     write_inmet(name="also_bad.CSV")
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "read_inmet_csv") as reader:
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as open_file:
         assert list(extractor.iter_file_records()) == []
-        reader.assert_not_called()
+        open_file.assert_not_called()
     assert len(caplog.records) == 2
 
 
-@pytest.mark.parametrize("error_type", [EmptyInmetFileError, InvalidInmetCsvStructureError])
+@pytest.mark.parametrize(
+    ("error_type", "reason"),
+    [
+        (EmptyInmetFileError, "Metadados incompletos"),
+        (InvalidInmetCsvStructureError, "Quantidade inesperada de colunas"),
+    ],
+)
 def test_batch_coordination_is_lazy_and_keeps_return_order(
-    extractor_factory, write_inmet, metadata_rows, columns, observation_rows, caplog, error_type,
+    extractor_factory, write_inmet, metadata_rows, columns, observation_rows,
+    caplog, error_type, reason,
 ):
     first = write_inmet(station="A001")
-    bad = write_inmet(station="A002")
-    last = write_inmet(station="A003")
+    bad = write_inmet(station="A002", delimiter=",")
+    if error_type is EmptyInmetFileError:
+        bad.write_bytes(b"")
+    last = write_inmet(rows=observation_rows[:1])
     extractor = extractor_factory(2024)
-    first_record = (metadata_rows, columns, observation_rows)
-    last_record = (metadata_rows, columns, observation_rows[:1])
-    failure = error_type("falha de leitura sintética")
-    with patch.object(extractor, "read_inmet_csv", side_effect=[
-        first_record, failure, last_record,
-    ]) as reader:
+    first_metadata = [row.copy() for row in metadata_rows]
+    first_metadata[3][1] = "A001"
+
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as open_file:
         iterator = extractor.iter_file_records()
-        reader.assert_not_called()
-        assert next(iterator) == ("A001_2024", first, *first_record)
-        assert reader.call_args_list == [call(first)]
-        assert next(iterator) == ("A003_2024", last, *last_record)
-        assert reader.call_args_list == [call(first), call(bad), call(last)]
+        open_file.assert_not_called()
+        assert next(iterator) == InmetFileRecord(
+            file_id="A001_2024", path=first, metadata=first_metadata,
+            header=columns, rows=observation_rows,
+        )
+        assert [entry.args[0] for entry in open_file.call_args_list] == [first]
+        assert next(iterator) == InmetFileRecord(
+            file_id="A702_2024", path=last, metadata=metadata_rows,
+            header=columns, rows=observation_rows[:1],
+        )
+        assert [entry.args[0] for entry in open_file.call_args_list] == [first, bad, last]
         with pytest.raises(StopIteration):
             next(iterator)
     assert len(caplog.records) == 1
     message = caplog.records[0].getMessage()
     assert caplog.records[0].levelno == logging.WARNING
-    assert bad.name in message and error_type.__name__ in message and str(failure) in message
+    assert bad.name in message and error_type.__name__ in message and reason in message
 
 
 def test_all_csv_read_failures_end_with_one_warning_each(extractor_factory, write_inmet, caplog):
-    paths = [write_inmet(station="A001"), write_inmet(station="A002")]
+    empty = write_inmet(station="A001")
+    empty.write_bytes(b"")
+    malformed = write_inmet(station="A002", delimiter=",")
     extractor = extractor_factory(2024)
-    with patch.object(extractor, "read_inmet_csv", side_effect=[
-        EmptyInmetFileError("vazio"), InvalidInmetCsvStructureError("estrutura inválida"),
-    ]) as reader:
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as open_file:
         assert list(extractor.iter_file_records()) == []
-        assert reader.call_args_list == [call(path) for path in paths]
+        assert [entry.args[0] for entry in open_file.call_args_list] == [empty, malformed]
     assert len(caplog.records) == 2
-    for path, record in zip(paths, caplog.records, strict=True):
-        assert path.name in record.getMessage()
+    expected = [
+        (empty, EmptyInmetFileError),
+        (malformed, InvalidInmetCsvStructureError),
+    ]
+    for (path, error_type), record in zip(expected, caplog.records, strict=True):
+        message = record.getMessage()
+        assert path.name in message and error_type.__name__ in message
         assert record.levelno == logging.WARNING
 
 
@@ -158,7 +180,7 @@ def test_csv_syntax_error_is_translated_with_its_cause(extractor, write_inmet):
     with path.open("a", encoding="latin1", newline="") as stream:
         stream.write("value;" * 19 + '"unterminated')
     with pytest.raises(InvalidInmetCsvStructureError) as caught:
-        extractor.read_inmet_csv(path)
+        extractor._read_inmet_csv(path)
     assert path.name in str(caught.value)
     assert isinstance(caught.value.__cause__, csv.Error)
 
@@ -168,7 +190,9 @@ def test_batch_continues_if_discovered_file_disappears(extractor_factory, write_
     valid = write_inmet(station="A002")
     extractor = extractor_factory(2024)
     missing.unlink()
-    assert [record[:2] for record in extractor.iter_file_records()] == [("A002_2024", valid)]
+
+    (record,) = extractor.iter_file_records()
+    assert (record.file_id, record.path) == ("A002_2024", valid)
     assert len(caplog.records) == 1
     warning = caplog.records[0]
     assert warning.levelno == logging.WARNING
@@ -176,11 +200,38 @@ def test_batch_continues_if_discovered_file_disappears(extractor_factory, write_
     assert "FileNotFoundError" in warning.getMessage()
 
 
+@pytest.mark.parametrize(
+    ("error_type", "reason"),
+    [(IsADirectoryError, "o caminho agora é um diretório"), (PermissionError, "acesso negado")],
+)
+def test_batch_continues_after_file_open_error(
+    extractor_factory, write_inmet, caplog, monkeypatch, error_type, reason,
+):
+    unreadable = write_inmet(station="A001")
+    valid = write_inmet(station="A002")
+    extractor = extractor_factory(2024)
+    open_file = Path.open
+
+    def open_with_unreadable_file(path, *args, **kwargs):
+        if path == unreadable:
+            raise error_type(reason)
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_with_unreadable_file)
+    (record,) = extractor.iter_file_records()
+    assert (record.file_id, record.path) == ("A002_2024", valid)
+    assert len(caplog.records) == 1
+    warning = caplog.records[0]
+    assert warning.levelno == logging.WARNING
+    message = warning.getMessage()
+    assert unreadable.name in message and error_type.__name__ in message and reason in message
+
+
 def test_batch_does_not_hide_programming_errors(extractor_factory, write_inmet):
     write_inmet()
     extractor = extractor_factory(2024)
     error = RuntimeError("unexpected programming error")
-    with patch.object(extractor, "read_inmet_csv", side_effect=error):
+    with patch.object(Path, "open", autospec=True, side_effect=error):
         with pytest.raises(RuntimeError) as caught:
             next(extractor.iter_file_records())
     assert caught.value is error

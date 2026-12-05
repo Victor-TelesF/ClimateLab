@@ -2,6 +2,8 @@
 
 import pytest
 
+from climatelab.utils.inmet_file_record import InmetFileRecord
+
 
 @pytest.mark.parametrize(
     ("year", "date", "time"),
@@ -28,5 +30,8 @@ def test_batch_reads_historical_profiles(
     )
 
     assert list(extractor_factory(year).iter_file_records()) == [
-        (f"A702_{year}", path, metadata_rows, columns, [row])
+        InmetFileRecord(
+            file_id=f"A702_{year}", path=path, metadata=metadata_rows,
+            header=columns, rows=[row],
+        ),
     ]
