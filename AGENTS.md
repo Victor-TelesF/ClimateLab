@@ -1,4 +1,4 @@
-# ClimateLab — orientações ao Codex
+# ClimateLab — orientações ao agente
 
 ## Objetivo e limites
 
@@ -23,27 +23,27 @@ solução quando houver pedido explícito para isso.
 
 ## Mapa do projeto
 
-Confira a árvore real a cada tarefa; este mapa não afirma que etapas planejadas
+Confira a árvore real a cada tarefa (`git ls-files`, `ls`); este mapa descreve
+papéis por diretório, não lista cada arquivo, e não afirma que etapas planejadas
 já estejam implementadas.
 
 | Caminho | Papel |
 | --- | --- |
-| `src/climatelab/etl/extract.py` | Extração INMET (`ExtractInmet`) e leitura de CSVs. |
-| `src/climatelab/utils/data_paths.py` | Descoberta de arquivos (`DataPaths`). |
-| `src/climatelab/utils/columns_name.py` | Nomes de colunas (`ColumnName`). |
-| `src/climatelab/exceptions/inmet_exception.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
-| `tests/conftest.py` | Fixtures de CSVs sintéticos e diretórios temporários. |
-| `tests/test_data_paths.py` | Cenários de descoberta de arquivos. |
-| `tests/test_extract_inmet.py` | Cenários funcionais da extração. |
-| `tests/test_extract_inmet_errors.py` | Cenários de erros e limites da extração. |
-| `tests/test_extract_inmet_contract.py`, `tests/test_inmet_csv_format.py` | Contratos de nome, leitura em lote e perfis históricos do CSV. |
-| `tests/README.md` | Contratos e orientações da suíte; pode conter decisões em aberto. |
-| `docs/arquitetura.md`, `docs/fontes.md`, `docs/preparacao.md` | Arquitetura, formatos e preparação. |
-| `docs/roadmap.md` | Etapas do pipeline e decisões em avaliação. |
+| `README.md` | Única documentação do projeto: pipeline e estado das etapas, uso, contrato da Extract v1, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
+| `src/climatelab/etl/` | Camadas do pipeline. Hoje, só a extração INMET (`ExtractInmet`, em `extract.py`). |
+| `src/climatelab/utils/` | Apoio: descoberta de arquivos (`DataPaths`), registro por arquivo (`InmetFileRecord`) e nomes de colunas (`ColumnName`). |
+| `src/climatelab/exceptions/` | Exceções de domínio; declarar uma classe não comprova seu uso. |
+| `src/climatelab/loggin_config.py` | Configuração de logging (`configure_logging`). |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os demais arquivos cobrem descoberta, funcionalidade, erros, contratos e perfis históricos do CSV. |
 | `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
+
+Não há mais pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto
+e resumo da suíte ficam nas seções do `README.md`. Ao revisar, trate o README
+como mais uma fonte a comparar com testes e código, e registre divergências
+em vez de corrigi-las sem pedido.
 
 Transformação, modelagem SQL e carga devem seguir o mesmo fluxo de revisão
 quando forem implementadas. Não crie essas camadas durante uma revisão da extração.
