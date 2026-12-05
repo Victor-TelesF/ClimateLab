@@ -2,107 +2,136 @@
 
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/uv-Astral-blueviolet?style=for-the-badge&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
-[![pytest](https://img.shields.io/badge/Tests-pytest-orange?style=for-the-badge&logo=pytest&logoColor=white)](tests/README.md)
+[![pytest](https://img.shields.io/badge/Tests-pytest-orange?style=for-the-badge&logo=pytest&logoColor=white)](#testes)
 
-Pipeline de engenharia de dados meteorológicos para as estações automáticas do **INMET** (Instituto Nacional de Meteorologia). O objetivo do projeto é processar séries históricas em lote, preservar integralmente os CSVs originais e publicar no **PostgreSQL** observações com qualidade, linhagem e auditoria documentadas para consumo por projetos externos de pesquisa, visualização e modelagem.
+Pipeline de engenharia de dados meteorológicos para as estações automáticas do **INMET**. O objetivo é processar as séries históricas anuais em lote, preservar os CSVs originais e publicar no **PostgreSQL** observações com qualidade, linhagem e auditoria, para consumo por projetos externos de pesquisa, visualização e modelagem.
 
-[Arquitetura](docs/arquitetura.md) · [Fontes INMET](docs/fontes.md) · [Preparação local](docs/preparacao.md) · [Roadmap](docs/roadmap.md) · [Testes](tests/README.md)
-
----
-
-## Visão geral da arquitetura
-
-O projeto separa a preservação e validação inicial dos dados brutos (**Extract**), o tratamento e validação de domínio (**Transform**) e a publicação relacional (**Load**):
+## Pipeline
 
 ```mermaid
 flowchart LR
-    raw["📂 INMET CSVs<br/>Dados brutos anuais"] --> ext["🐍 Extract v1<br/>Validação & leitura<br/>(Implementado)"]
-    ext --> trf["⚡ Transform<br/>Polars → Parquet<br/>(Planejado)"]
-    trf --> load["🦆 Load<br/>DuckDB → Staging<br/>(Planejado)"]
-    load --> pg["🐘 PostgreSQL<br/>Dados & Auditoria<br/>(Planejado)"]
+    raw["📂 CSVs INMET"] --> ext["🐍 Extract v1<br/>(Implementado)"]
+    ext --> trf["⚡ Transform<br/>Polars → Parquet"]
+    trf --> load["🦆 Load<br/>DuckDB → staging"]
+    load --> pg["🐘 PostgreSQL"]
 
-    classDef raw fill:#1e293b,stroke:#64748b,color:#f8fafc,stroke-width:1.5px;
-    classDef done fill:#065f46,stroke:#10b981,color:#ecfdf5,stroke-width:2px;
-    classDef plan fill:#0f172a,stroke:#38bdf8,stroke-dasharray:5 4,color:#e2e8f0,stroke-width:1.5px;
-
-    class raw raw;
+    classDef done fill:#065f46,stroke:#10b981,color:#ecfdf5;
+    classDef plan fill:#0f172a,stroke:#38bdf8,stroke-dasharray:5 4,color:#e2e8f0;
     class ext done;
     class trf,load,pg plan;
 ```
 
-## Estado do pipeline
-
-| Etapa | Estado | Escopo e tecnologia | Detalhes |
-| --- | --- | --- | --- |
-| **1. Extract** | Implementada (v1) | Descoberta anual, validação de nomes/estrutura e leitura em lote com biblioteca padrão do Python | [Interfaces](docs/arquitetura.md#interfaces) |
-| **2. Transform** | Planejada | Padronização de esquema, unidades e timestamps, regras físicas, quarentena e saída em Parquet com **Polars** | [Transform e Parquet](docs/arquitetura.md#transform-e-parquet-planejados) |
-| **3. Database Design** | Planejada | Modelagem SQL (`metadata`, `weather`, `quality`, `audit`, `staging`), restrições e migrações versionadas | [Esquema proposto](docs/arquitetura.md#load-e-postgresql-planejados) |
-| **4. Load** | Planejada | Transferência Parquet → staging via **DuckDB** (`postgres`) e publicação transacional idempotente no **PostgreSQL** | [Load e PostgreSQL](docs/arquitetura.md#load-e-postgresql-planejados) |
-| **5. Pipeline Integration** | Planejada | Orquestração ponta a ponta, configuração centralizada e ambiente integrado com Docker | [Roadmap](docs/roadmap.md) |
-| **6. Performance & Observability** | Planejada | Medição de tempo, CPU, pico de RAM, I/O, vazão e métricas de qualidade por execução | [Roadmap](docs/roadmap.md) |
-
-### O que a Extract v1 já entrega
-
-- **Descoberta por ano:** localiza os CSVs diretamente em `data/raw/inmet/<ano>/` de forma ordenada (`DataPaths`).
-- **Validação de identificação e período:** extrai código da estação e ano final a partir do nome oficial do arquivo, verificando formato, validade e ordem das datas e compatibilidade com o ano solicitado (`ExtractInmet.inmet_paths`).
-- **Fidelidade aos dados brutos:** lê em Latin-1 (`;`, `strict=True`) e preserva metadados, cabeçalho de 20 colunas e observações como texto (`""`, `"0"`, decimais com vírgula e sentinelas como `NA`, `NULL`, `N/A` e `-9999`), sem alterar os arquivos originais.
-- **Tolerância a falhas no lote:** na iteração em lote (`iter_file_records`), rejeições recuperáveis registram aviso com arquivo, tipo e motivo no log e a leitura segue para o próximo CSV.
+| Etapa | Estado | Escopo |
+| --- | --- | --- |
+| 1. Extract | Implementada (v1) | Descoberta por ano, validação de nome e estrutura, leitura em lote com a biblioteca padrão. |
+| 2. Transform | Planejada | Esquema, tipos, unidades e timestamps, regras de qualidade, quarentena e saída em Parquet (Polars). |
+| 3. Database Design | Planejada | Modelagem SQL, restrições e migrações versionadas. |
+| 4. Load | Planejada | Parquet → staging via DuckDB (extensão `postgres`) e publicação transacional e idempotente. |
+| 5. Pipeline Integration | Planejada | Orquestração ponta a ponta, configuração centralizada e Docker. |
+| 6. Performance & Observability | Planejada | Tempo, CPU, RAM, I/O, vazão e métricas de qualidade por execução. |
 
 ## Início rápido
 
-### Pré-requisitos e testes
-
-Na raiz do repositório, com **Python 3.14** (`.python-version` fixa `3.14.4`) e **uv** instalados:
+Requer **Python 3.14** e **uv**. Na raiz do repositório:
 
 ```bash
 uv sync --locked
-uv run --locked pytest -q
 ```
 
-A suíte de testes usa apenas CSVs sintéticos em diretórios temporários e dispensa banco de dados, Docker ou arquivos reais do INMET. Veja os cenários cobertos e limites conhecidos em [tests/README.md](tests/README.md).
-
-### Leitura de dados reais do INMET
-
-1. Baixe os arquivos anuais no [portal de dados históricos do INMET](https://portal.inmet.gov.br/dadoshistoricos/) e extraia os CSVs diretamente em `data/raw/inmet/<ano>/`, preservando os nomes originais.
-2. Execute a leitura pela API atual da extração com `uv run --locked python`:
+1. Baixe o pacote anual (por exemplo, **ANO 2024 (AUTOMÁTICA)**) no [portal de dados históricos do INMET](https://portal.inmet.gov.br/dadoshistoricos/).
+2. Extraia os CSVs diretamente em `data/raw/inmet/<ano>/`, preservando os nomes originais.
+3. Abra o interpretador com `uv run --locked python`:
 
 ```python
 from climatelab.etl.extract import ExtractInmet
 
 extrator = ExtractInmet(year=2024)
 
-for identificador, arquivo, metadados, cabecalho, observacoes in extrator.iter_file_records():
-    print(identificador, arquivo.name, len(metadados), len(cabecalho), len(observacoes))
+for registro in extrator.iter_file_records():
+    print(registro.file_id, registro.path.name, len(registro.rows))
 ```
 
-Para leitura individual de um arquivo específico ou detalhes sobre exceções (`FileNotFoundError`, `NoInmetFilesFoundError`, `EmptyInmetFileError`, `InvalidInmetCsvStructureError`), consulte o [guia de preparação local](docs/preparacao.md#primeira-leitura).
+Os arquivos rejeitados geram um aviso no log. Para gravá-los em `logs/climatelab.log`, chame `configure_logging()` de `climatelab.loggin_config` antes da leitura.
 
-## Estrutura do repositório
+## Extract v1
+
+O construtor de `ExtractInmet` descobre os CSVs da pasta anual (`DataPaths.csv_paths`, ordenados por caminho). `iter_file_records()` abre um arquivo por vez, conforme o consumo, e entrega um `InmetFileRecord` por CSV aceito. Para incluir CSVs adicionados depois, crie uma nova instância.
+
+| Campo de `InmetFileRecord` | Tipo | Conteúdo |
+| --- | --- | --- |
+| `file_id` | `str` | Código da estação e ano final do nome, como `A620_2024`. |
+| `path` | `Path` | CSV de origem. |
+| `metadata` | `list[list[str]]` | Os 8 registros de metadados, na ordem do arquivo. |
+| `header` | `list[str]` | Os 20 campos do cabeçalho das observações. |
+| `rows` | `list[list[str]]` | Observações na ordem do arquivo, todas como texto. |
+
+### Formato aceito
+
+- Nome original, como `INMET_SE_RJ_A620_CAMPOS DOS GOYTACAZES - SAO TOME_01-01-2024_A_31-12-2024.CSV`. O código da estação (uma letra e três dígitos) e o ano da data final formam o `file_id`. O nome da estação pode ter espaços, acentos e `_`.
+- Latin-1, delimitador `;`, `csv.reader` com `strict=True`.
+- Linhas 1 a 8: metadados. Linha 9: cabeçalho com 20 campos, começando por `Data`/`Hora UTC` ou `DATA (YYYY-MM-DD)`/`HORA (UTC)`. O 20º campo pode ser um rótulo vazio (`;` final).
+- Pelo menos uma observação, todas com a mesma largura do cabeçalho.
+- Os valores não são interpretados: vazio chega como `""`, zero como `"0"`, decimal como `"23,6"`, e sentinelas como `NA`, `NULL`, `N/A` e `-9999` mantêm a grafia original. A interpretação é papel da Transform.
+
+### Falhas
+
+| Situação | Comportamento |
+| --- | --- |
+| Pasta anual ausente ou que é um arquivo | O construtor lança `FileNotFoundError` ou `NotADirectoryError`. |
+| Pasta sem CSVs | `csv_paths` devolve lista vazia. O primeiro avanço do iterador lança `NoInmetFilesFoundError`. |
+| Nome inválido, data inválida ou invertida, ano final diferente do solicitado | Aviso no log e segue para o próximo arquivo. |
+| CSV vazio, sem metadados completos, sem cabeçalho ou sem observações | Aviso com `EmptyInmetFileError` e segue. |
+| Sintaxe CSV inválida, cabeçalho desconhecido ou com largura incorreta, observação com largura diferente | Aviso com `InvalidInmetCsvStructureError` e segue. |
+| `FileNotFoundError`, `IsADirectoryError` ou `PermissionError` ao abrir | Aviso e segue. |
+| Todos os CSVs rejeitados | O iterador se esgota sem registros. |
+| Mesma estação e ano em dois arquivos | Dois registros com o mesmo `file_id`. O `path` os distingue. |
+| Qualquer outro erro de leitura | Propaga. |
+
+Cada aviso informa arquivo, tipo da exceção e motivo.
+
+## Testes
+
+```bash
+uv run --locked pytest -q
+```
+
+A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos em diretórios temporários (fixtures em `tests/conftest.py`) e dispensa banco, Docker e dados reais.
+
+| Arquivo | Foco |
+| --- | --- |
+| `test_data_paths.py` | Seleção do ano, extensões, ordem, pasta vazia, ausente ou inválida. |
+| `test_extract_inmet.py` | Campos do registro, ordem, acentos, vazios, zeros, sentinelas e leitura sob demanda. |
+| `test_extract_inmet_errors.py` | Erros de estrutura, avisos, continuidade do lote e duplicatas de estação/ano. |
+| `test_extract_inmet_contract.py` | Nomes e datas, causa do erro de sintaxe, falhas de abertura e erro inesperado. |
+| `test_inmet_csv_format.py` | Perfis sintéticos de 2000, 2010 e 2024. |
+
+## Decisões em aberto
+
+- **Formatos de origem:** aceitar ou não 19 campos no cabeçalho, e como validar metadados, rótulos repetidos e o campo final sem nome. Os testes atuais exigem 20 campos.
+- **Transform e Parquet:** esquema das saídas, sentinelas e limites por variável, critérios de quarentena, vínculo com a linha de origem, particionamento e retenção.
+- **Banco e carga:** chave de uma observação, regra para conflitos, unidade de transação e estratégia de reprocessamento.
+- **Operação:** como coletar e armazenar métricas das execuções.
+
+Ficam **fora do escopo** a análise exploratória, a pesquisa climática, dashboards e modelos de aprendizado de máquina. Esses projetos poderão consumir os dados publicados.
+
+## Estrutura
 
 ```text
 ClimateLab/
-├── data/
-│   ├── raw/inmet/          # CSVs anuais originais do INMET (imutáveis)
-│   └── processed/          # Destino previsto para saídas intermediárias
-├── docs/                   # Arquitetura, formato das fontes, preparação e roadmap
-├── notebooks/              # Notebooks históricos de inventário e comparação de formatos
+├── data/raw/inmet/<ano>/   # CSVs originais do INMET (imutáveis)
+├── data/processed/         # Destino previsto das saídas intermediárias
+├── notebooks/              # Notebooks históricos (grupo `notebooks` do uv)
 ├── outputs/                # Figuras e tabelas auxiliares
 ├── src/climatelab/
-│   ├── etl/                # Implementação da camada Extract (ExtractInmet)
-│   ├── exceptions/         # Exceções de domínio do INMET
-│   └── utils/              # Descoberta de caminhos (DataPaths) e nomes de colunas
-├── tests/                  # Suíte unitária e de contrato em pytest
-└── pyproject.toml          # Dependências (Polars, DuckDB, pytest) e configuração
+│   ├── etl/                # ExtractInmet
+│   ├── exceptions/         # Exceções de domínio
+│   └── utils/              # DataPaths, InmetFileRecord, nomes de colunas
+├── tests/                  # Suíte pytest
+└── pyproject.toml          # Dependências e configuração
 ```
 
-## Documentação e atribuição da fonte
+Os notebooks são anteriores à API atual e podem não executar. Para abri-los: `uv run --locked --group notebooks jupyter lab`.
 
-| Documento | Conteúdo |
-| --- | --- |
-| [docs/arquitetura.md](docs/arquitetura.md) | Contratos da Extract v1, comportamento em falhas e arquitetura-alvo |
-| [docs/fontes.md](docs/fontes.md) | Formato dos CSVs do INMET e regras aceitas pelo leitor atual |
-| [docs/preparacao.md](docs/preparacao.md) | Setup do ambiente, download dos dados, primeira leitura e notebooks |
-| [docs/roadmap.md](docs/roadmap.md) | Fases do projeto, decisões em avaliação e o que fica fora do escopo |
-| [tests/README.md](tests/README.md) | Escopo da suíte pytest, fixtures e lacunas de cobertura conhecidas |
+## Fonte dos dados
 
-Ao redistribuir dados derivados ou análises a partir deste pipeline, atribua a fonte ao **INMET** e preserve a identificação de estação, período e arquivo de origem.
+Ao redistribuir dados derivados deste pipeline, atribua a fonte ao **INMET** ([históricos anuais](https://portal.inmet.gov.br/dadoshistoricos/) · [catálogo de estações](https://portal.inmet.gov.br/paginas/catalogoaut/)) e preserve estação, período e arquivo de origem.
