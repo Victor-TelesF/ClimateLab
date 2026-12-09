@@ -31,7 +31,7 @@ já estejam implementadas.
 | --- | --- |
 | `README.md` | Única documentação do projeto: pipeline e estado das etapas, uso, contrato da Extract v1, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
 | `src/climatelab/etl/` | Camadas do pipeline. Hoje, só a extração INMET (`InmetExtractor`, em `extract.py`). |
-| `src/climatelab/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e rótulos de colunas (`ColumnName`, em `column_names.py`). |
+| `src/climatelab/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e rótulos de colunas (`Col`, em `column_names.py`). |
 | `src/climatelab/models.py` | Contratos de dados entre camadas (`InmetFileRecord`). |
 | `src/climatelab/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/climatelab/logging_config.py` | Configuração de logging (`configure_logging`). |
@@ -42,8 +42,9 @@ já estejam implementadas.
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
 
 Convenção de idioma: identificadores e nomes de arquivos em inglês; mensagens,
-docstrings e textos em português. Exceção: os atributos de `ColumnName`, que
-espelham os rótulos originais do INMET e serão usados na camada Transform.
+docstrings e textos em português. Os membros de `Col` têm nomes em inglês, mas
+seus valores espelham os rótulos originais do INMET (com acentos e unidades) e
+serão usados na camada Transform.
 
 Não há mais pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto
 e resumo da suíte ficam nas seções do `README.md`. Ao revisar, trate o README
