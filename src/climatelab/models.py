@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from polars import DataFrame
 
 @dataclass(slots=True)
 class InmetFileRecord:
@@ -27,3 +28,11 @@ class InmetFileRecord:
     metadata: list[list[str]]
     header: list[str]
     rows: list[list[str]]
+    
+
+@dataclass(slots=True)
+class TransformedFile:
+    file_id: str
+    path: Path
+    metadata: list[list[str]]
+    data: DataFrame
