@@ -89,6 +89,43 @@ O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`DataPaths.csv
 
 Cada aviso informa arquivo, tipo da exceção e motivo.
 
+## Tipos das colunas (proposta para a Transform)
+
+Levantamento feito em leitura sobre os 2.153 CSVs de `data/raw/inmet` dos anos 2000, 2005, 2010, 2015, 2020 e 2024. É uma **proposta**, ainda não um contrato aprovado nem implementado. A tipagem vale para as colunas já renomeadas por `padronizar_colunas` (membros de `Col`). Até lá, todas chegam como `String`.
+
+### Regras comuns às medições
+
+- **Decimal:** vírgula, às vezes sem zero à esquerda (`996,3`, `,5`). Trocar `,` por `.` antes do `cast`.
+- **Nulo:** `-9999` em 2000–2015 e campo vazio em 2020 e 2024. Ambos viram nulo. `-9999` fica fora da faixa física de todas as colunas. `NA`, `NULL` e `N/A` não apareceram nos dados reais.
+- **Zero:** `0` é medição válida, não ausência.
+- **Ordem:** sentinelas e vazio → nulo, vírgula → ponto, `cast`.
+- **Largura:** todas as linhas têm 20 campos. O último é vazio e é descartado (`column_19`).
+
+### Observações
+
+| Coluna (`Col`) | Tipo proposto | Faixa observada | Observação |
+| --- | --- | --- | --- |
+| `date` e `time_utc` | `Datetime` UTC (uma coluna) | — | Data `2000-05-09` até 2015 e `2024/01/01` depois. Hora `00:00` até 2015 e `0000 UTC` depois. Exige parsing próprio por formato. |
+| `precip` | Float32 | 0 – 96,8 | 1 casa decimal. |
+| `pressure`, `pressure_max`, `pressure_min` | Float32 | 720 – 1049,9 | 1 casa decimal. |
+| `radiation` | Float32 | 0 – 50 130 | Veja a decisão em aberto sobre escala. |
+| `temp`, `temp_max`, `temp_min` | Float32 | -51,6 – 45,0 | Mínimos muito baixos para o Brasil, a conferir na etapa de qualidade. |
+| `dew_point`, `dew_point_max`, `dew_point_min` | Float32 | -59,1 – 44,9 | Mesma observação. |
+| `humidity`, `humidity_max`, `humidity_min` | Int16 ou Float32 | 3 – 100 | Quase sempre inteiro. Só 2 valores em todo o lote têm decimal. |
+| `wind_dir` | Int16 ou Float32 | 1 – 360 | Mesma situação. 360 é norte e não aparece 0. |
+| `wind_speed`, `wind_gust` | Float32 | 0 – 29,1 e 0 – 99,7 | 1 casa decimal. |
+
+### Metadados do cabeçalho
+
+| Campo | Tipo proposto | Observação |
+| --- | --- | --- |
+| Região, UF | `Categorical` | Valores repetidos. |
+| Estação | `String` | Com acentos e espaços. |
+| Código WMO | `String` | Texto (`A101`), não número. |
+| Latitude, longitude | Float64 | 8 casas decimais, vírgula. Float32 perderia precisão. |
+| Altitude | Float64 | Mistura inteiro (`85`) e decimal (`61,25`). |
+| Data de fundação | `Date` | `2000-05-09` em 2000–2015 e `24/11/04` (ano de 2 dígitos) em 2020 e 2024. |
+
 ## Testes
 
 ```bash
@@ -109,6 +146,7 @@ A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos
 
 - **Formatos de origem:** aceitar ou não 19 campos no cabeçalho, e como validar metadados, rótulos repetidos e o campo final sem nome. Os testes atuais exigem 20 campos.
 - **Transform e Parquet:** esquema das saídas, sentinelas e limites por variável, critérios de quarentena, vínculo com a linha de origem, particionamento e retenção.
+- **Tipos na Transform:** Float32 ou Float64 nas medições. Umidade e direção do vento como inteiro (exige decidir sobre as 2 linhas com decimal) ou decimal. Escala da radiação, que vai a 50 130 nos anos antigos e a 8 208,9 em 2020 e 2024 (a verificar por ano). Regra de século para o ano de 2 dígitos da data de fundação. Tratamento de coluna fora da spec ou de falha de conversão.
 - **Banco e carga:** chave de uma observação, regra para conflitos, unidade de transação e estratégia de reprocessamento.
 - **Operação:** como coletar e armazenar métricas das execuções.
 
@@ -127,7 +165,7 @@ ClimateLab/
 │   ├── exceptions.py       # Exceções de domínio
 │   ├── logging_config.py   # configure_logging
 │   ├── models.py           # InmetFileRecord
-│   └── utils/              # DataPaths, ColumnName
+│   └── utils/              # DataPaths, Col
 ├── tests/                  # Suíte pytest
 └── pyproject.toml          # Dependências e configuração
 ```
